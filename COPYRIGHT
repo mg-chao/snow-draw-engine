@@ -1,4 +1,4 @@
-Snow Draw Engine Qt - Rust drawing engine and Qt integration.
+Snow Draw Engine - Shared Rust drawing engine and C API.
 Copyright (C) 2026 mg-chao
 
 Unless otherwise noted, the original files in this directory are licensed

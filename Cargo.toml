@@ -20,9 +20,7 @@ version = "0.2.0"
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
 
-# Keep the C ABI library used by the Qt target on the same optimized profile
-# as the root Rust workspace. Fat LTO and one codegen unit favor runtime speed;
-# the CMake release preset controls the native linker and symbol policy.
+# Optimize the standalone C ABI library for runtime speed.
 [profile.release]
 opt-level = 3
 codegen-units = 1
