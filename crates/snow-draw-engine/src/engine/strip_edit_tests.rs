@@ -104,8 +104,11 @@ fn host_strip_edit_keeps_compound_objects_and_exact_history() {
             regular,
             PenFilterData {
                 x: 40.0,
-                filter_type: CanvasFilterType::RestoreBackground,
-                strength: 1.0,
+                paint: snow_draw_engine_document::MosaicPaint::effect(
+                    CanvasFilterType::RestoreBackground,
+                    1.0,
+                ),
+
                 ..Default::default()
             },
         );
@@ -262,71 +265,81 @@ fn host_strip_empty_geometry_is_a_boundary_in_both_serialized_stacks() {
 
 #[test]
 fn host_strip_rejects_unrepresentable_masks_only_where_they_overlap_the_image() {
-    for rotated in [false, true] {
-        let mut engine = Engine::default();
-        let viewport = engine.create_viewport(ViewportConfig::default()).unwrap();
-        let mut create = Transaction::new("mask");
-        if rotated {
-            create.insert_filter(
-                id(0),
-                ElementMeta::default(),
-                snow_draw_engine_document::FilterData {
-                    center: Point::new(50.0, 50.0),
-                    width: 16.0,
-                    height: 16.0,
-                    rotation: 0.4,
-                    ..Default::default()
-                },
-            );
-        } else {
-            create.insert_pen_filter(
-                id(0),
-                ElementMeta::default(),
-                PenFilterData {
-                    x: 57.0,
-                    y: 57.0,
-                    stroke_width: 20.0,
-                    ..Default::default()
-                },
-            );
-        }
-        apply(&mut engine, viewport, create);
-        let original = engine.document_checkpoint().unwrap();
-        for axis in [ImageStripAxis::Rows, ImageStripAxis::Columns] {
-            for offset in [-5.0, 5.0] {
-                let image_bounds_after = match axis {
-                    ImageStripAxis::Rows => DrawRect::new(0.0, 0.0, 100.0, 100.0 + offset),
-                    ImageStripAxis::Columns => DrawRect::new(0.0, 0.0, 100.0 + offset, 100.0),
-                };
-                let edit = ImageStripEdit {
-                    axis,
-                    dividing_line: 50.0,
-                    offset,
-                    image_bounds_after,
-                };
-                let generation = engine.host_history_generation();
-                assert_eq!(
-                    engine.commit_host_strip_edit(1, edit),
-                    Err(ErrorCode::Unsupported)
+    for paint in [
+        snow_draw_engine_document::MosaicPaint::default(),
+        snow_draw_engine_document::MosaicPaint::solid(ColorRgba8 {
+            a: 255,
+            ..Default::default()
+        }),
+    ] {
+        for rotated in [false, true] {
+            let mut engine = Engine::default();
+            let viewport = engine.create_viewport(ViewportConfig::default()).unwrap();
+            let mut create = Transaction::new("mask");
+            if rotated {
+                create.insert_filter(
+                    id(0),
+                    ElementMeta::default(),
+                    snow_draw_engine_document::FilterData {
+                        center: Point::new(50.0, 50.0),
+                        width: 16.0,
+                        height: 16.0,
+                        rotation: 0.4,
+                        paint,
+                        ..Default::default()
+                    },
                 );
-                assert_eq!(engine.document_checkpoint().unwrap(), original);
-                assert_eq!(engine.host_history_generation(), generation);
-                assert_eq!(engine.host_history_state(0), 0);
-
-                for shift in [-80.0, 80.0] {
-                    let cross_axis_shift = match axis {
-                        ImageStripAxis::Rows => Point::new(shift, 0.0),
-                        ImageStripAxis::Columns => Point::new(0.0, shift),
+            } else {
+                create.insert_pen_filter(
+                    id(0),
+                    ElementMeta::default(),
+                    PenFilterData {
+                        x: 57.0,
+                        y: 57.0,
+                        stroke_width: 20.0,
+                        paint,
+                        ..Default::default()
+                    },
+                );
+            }
+            apply(&mut engine, viewport, create);
+            let original = engine.document_checkpoint().unwrap();
+            for axis in [ImageStripAxis::Rows, ImageStripAxis::Columns] {
+                for offset in [-5.0, 5.0] {
+                    let image_bounds_after = match axis {
+                        ImageStripAxis::Rows => DrawRect::new(0.0, 0.0, 100.0, 100.0 + offset),
+                        ImageStripAxis::Columns => DrawRect::new(0.0, 0.0, 100.0 + offset, 100.0),
                     };
-                    let off_image_edit = ImageStripEdit {
-                        image_bounds_after: image_bounds_after.translate(cross_axis_shift),
-                        ..edit
+                    let edit = ImageStripEdit {
+                        axis,
+                        dividing_line: 50.0,
+                        offset,
+                        image_bounds_after,
                     };
-                    engine
-                        .commit_host_strip_edit(1, off_image_edit)
-                        .expect("a filter outside the image must allow the strip edit");
-                    engine.travel_host_strip_history(false, 0).unwrap();
+                    let generation = engine.host_history_generation();
+                    assert_eq!(
+                        engine.commit_host_strip_edit(1, edit),
+                        Err(ErrorCode::Unsupported)
+                    );
                     assert_eq!(engine.document_checkpoint().unwrap(), original);
+                    assert_eq!(engine.host_history_generation(), generation);
+                    assert_eq!(engine.host_history_state(0), 0);
+
+                    for shift in [-80.0, 80.0] {
+                        let cross_axis_shift = match axis {
+                            ImageStripAxis::Rows => Point::new(shift, 0.0),
+                            ImageStripAxis::Columns => Point::new(0.0, shift),
+                        };
+                        let off_image_edit = ImageStripEdit {
+                            image_bounds_after: image_bounds_after.translate(cross_axis_shift),
+                            ..edit
+                        };
+                        engine
+                            .commit_host_strip_edit(1, off_image_edit)
+                            .expect("a filter outside the image must allow the strip edit");
+                        engine.travel_host_strip_history(false, 0).unwrap();
+                        assert_eq!(engine.document_checkpoint().unwrap(), original);
+                    }
                 }
             }
         }

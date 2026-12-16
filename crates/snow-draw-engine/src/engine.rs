@@ -906,6 +906,7 @@ mod tests {
             strength: 0.3,
             opacity: 0.6,
             stroke_width: 20.0,
+            ..Default::default()
         };
         let result = engine
             .set_viewport_filter_creation_style(
@@ -993,12 +994,14 @@ mod tests {
             strength: 0.42,
             opacity: 0.52,
             stroke_width: 9.0,
+            ..Default::default()
         };
         defaults.editor.pen_filter = FilterStyle {
             filter_type: CanvasFilterType::Inversion,
             strength: 0.43,
             opacity: 0.53,
             stroke_width: 10.0,
+            ..Default::default()
         };
         defaults.editor.text.color = color;
         defaults.editor.text.font_size = 31.0;

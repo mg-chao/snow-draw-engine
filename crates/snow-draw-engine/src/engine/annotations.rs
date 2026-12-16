@@ -578,8 +578,11 @@ impl Engine {
                             width,
                             height,
                             rotation: s.rotation,
-                            filter_type: s.filter_type(),
-                            strength: s.strength,
+                            paint: snow_draw_engine_document::MosaicPaint::effect(
+                                s.filter_type(),
+                                s.strength,
+                            ),
+
                             opacity: s.opacity,
                             ..Default::default()
                         },

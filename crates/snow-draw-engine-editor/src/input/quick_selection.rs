@@ -380,8 +380,11 @@ mod tests {
             restore,
             ElementMeta::default(),
             snow_draw_engine_document::FilterData {
-                filter_type: snow_draw_engine_document::CanvasFilterType::RestoreBackground,
-                strength: 1.0,
+                paint: snow_draw_engine_document::MosaicPaint::effect(
+                    snow_draw_engine_document::CanvasFilterType::RestoreBackground,
+                    1.0,
+                ),
+
                 width: 40.0,
                 height: 40.0,
                 ..Default::default()

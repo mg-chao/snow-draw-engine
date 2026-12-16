@@ -13,7 +13,7 @@ fn filter(kind: CanvasFilterType, x: f64) -> FilterData {
         center: Point::new(x, 0.0),
         width: 40.0,
         height: 40.0,
-        filter_type: kind,
+        paint: snow_draw_engine_document::MosaicPaint::effect(kind, 0.5),
         ..Default::default()
     }
 }
@@ -202,7 +202,8 @@ fn filter_creation_order_memo_ignores_geometry_and_refreshes_on_topology() {
     let Some(ElementCreationPreview::Filter(preview)) = &mut presentation.creation_preview else {
         unreachable!();
     };
-    preview.filter_type = CanvasFilterType::Inversion;
+    preview.paint =
+        snow_draw_engine_document::MosaicPaint::effect(CanvasFilterType::Inversion, 0.5);
     let items = compose_scene_items(&cache, &model, &presentation, frame(64));
     let runs = compose_scene_render_plan(&cache, &model, &presentation, &items);
     assert_eq!(runs.len(), 1);
@@ -301,7 +302,8 @@ fn eraser_filters_keep_chronological_order_and_split_sources_even_when_culled() 
         filter(CanvasFilterType::Inversion, 0.0),
     );
     let mut eraser = filter(CanvasFilterType::RestoreBackground, 100.0);
-    eraser.strength = 1.0;
+    eraser.paint =
+        snow_draw_engine_document::MosaicPaint::effect(CanvasFilterType::RestoreBackground, 1.0);
     tx.insert_filter(id(1), ElementMeta::default(), eraser);
     tx.insert_filter(
         id(2),

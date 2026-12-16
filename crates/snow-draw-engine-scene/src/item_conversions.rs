@@ -5,7 +5,7 @@ use snow_draw_engine_display::{
     DisplayFilterType, DisplaySerialNumberType, FilterDisplayItem, FilterRenderSpec,
 };
 use snow_draw_engine_document::{
-    ArrowShaftGeometry, CanvasFilterType, FilterData, FreeDrawData, PenFilterData,
+    ArrowShaftGeometry, CanvasFilterType, FilterData, FreeDrawData, MosaicPaint, PenFilterData,
     SerialNumberType, SerialPaintGeometry, TextHorizontalAlign, TextPaintGeometry,
     TextVerticalAlign, filter_bounds, pen_filter_bounds,
     resolve_serial_number_square_corner_radius,
@@ -690,18 +690,9 @@ pub(crate) fn scene_item_from_selection_preview(
             Some((scene_item_from_filter(id, preview), filter_bounds(&preview)))
         }
         ElementData::PenFilter(filter) => {
-            let mut preview = filter.clone();
-            // Selection rectangles describe the painted outer contour, while
-            // PenFilterData stores the unpainted centerline rectangle.
-            let stroke_outset = filter.stroke_width.max(0.0);
-            preview.width = (rect.width - stroke_outset).max(0.0);
-            preview.height = (rect.height - stroke_outset).max(0.0);
-            preview.x = rect.center.x - preview.width / 2.0;
-            preview.y = rect.center.y - preview.height / 2.0;
-            preview.rotation = rect.rotation;
-            preview.opacity = rect.opacity;
+            let preview = filter.with_selection_rect(rect);
             let bounds = pen_filter_bounds(&preview);
-            Some((scene_item_from_pen_filter(id, preview), bounds))
+            Some((scene_item_from_pen_filter(id, &preview, 0), bounds))
         }
         ElementData::Text(text) => {
             let preview = text_with_selection_preview(text, &rect, text_paint);
@@ -865,7 +856,7 @@ pub(crate) fn hover_free_draw_item(
 }
 
 pub(crate) fn hover_pen_filter_item(filter: &PenFilterData) -> UiFocusConnectionDisplayItem {
-    let points = filter.global_points();
+    let points = filter.coverage_points();
     let path_commands = points
         .iter()
         .enumerate()
@@ -1367,8 +1358,11 @@ mod tests {
             width: 80.0,
             height: 40.0,
             rotation: 0.25,
-            filter_type: CanvasFilterType::GaussianBlur,
-            strength: f64::NAN,
+            paint: snow_draw_engine_document::MosaicPaint::effect(
+                CanvasFilterType::GaussianBlur,
+                f64::NAN,
+            ),
+
             opacity: 0.65,
         };
         let SceneDisplayItem::Filter(item) = scene_item_from_filter(
@@ -1395,8 +1389,7 @@ mod tests {
     fn color_filter_display_items_ignore_strength() {
         for filter_type in [CanvasFilterType::Grayscale, CanvasFilterType::Inversion] {
             let filter = FilterData {
-                filter_type,
-                strength: 0.0,
+                paint: MosaicPaint::effect(filter_type, 0.0),
                 ..FilterData::default()
             };
             let SceneDisplayItem::Filter(item) = scene_item_from_filter(
@@ -1417,8 +1410,8 @@ mod tests {
     #[test]
     fn emboss_display_items_preserve_strength_and_spatial_support() {
         let filter = FilterData {
-            filter_type: CanvasFilterType::Emboss,
-            strength: 0.5,
+            paint: snow_draw_engine_document::MosaicPaint::effect(CanvasFilterType::Emboss, 0.5),
+
             ..FilterData::default()
         };
         let SceneDisplayItem::Filter(item) = scene_item_from_filter(
@@ -1448,7 +1441,8 @@ mod tests {
                 index: 10,
                 generation: 5,
             },
-            pen_filter,
+            &pen_filter,
+            0,
         ) else {
             panic!("expected an emboss pen-filter display item");
         };
@@ -1478,7 +1472,38 @@ mod tests {
     }
 }
 
+fn effect_spec(filter_type: CanvasFilterType, strength: f64) -> FilterRenderSpec {
+    FilterRenderSpec::resolve(
+        match filter_type {
+            CanvasFilterType::Mosaic => DisplayFilterType::Mosaic,
+            CanvasFilterType::GaussianBlur => DisplayFilterType::GaussianBlur,
+            CanvasFilterType::Grayscale => DisplayFilterType::Grayscale,
+            CanvasFilterType::Inversion => DisplayFilterType::Inversion,
+            CanvasFilterType::Emboss => DisplayFilterType::Emboss,
+            CanvasFilterType::Brightness => DisplayFilterType::Brightness,
+            CanvasFilterType::RestoreBackground => DisplayFilterType::RestoreBackground,
+            CanvasFilterType::SmartErase => DisplayFilterType::SmartErase,
+        },
+        FilterData::normalized_strength(strength),
+    )
+}
+
 pub(crate) fn scene_item_from_filter(id: ElementId, filter: FilterData) -> SceneDisplayItem {
+    let spec = match filter.paint {
+        MosaicPaint::Solid { solid_fill_color } => {
+            return scene_item_from_rect(
+                id,
+                RectangleData {
+                    fill: solid_fill_color,
+                    ..snow_draw_engine_document::filter_rect_proxy(&filter)
+                },
+            );
+        }
+        MosaicPaint::Effect {
+            filter_type,
+            strength,
+        } => effect_spec(filter_type, strength),
+    };
     SceneDisplayItem::Filter(FilterDisplayItem {
         id: display_item_id(id),
         center_x: filter.center.x,
@@ -1489,52 +1514,60 @@ pub(crate) fn scene_item_from_filter(id: ElementId, filter: FilterData) -> Scene
         points: Vec::new().into(),
         stroke_width: 0.0,
         is_pen_filter: false,
-        filter: FilterRenderSpec::resolve(
-            match filter.filter_type {
-                CanvasFilterType::Mosaic => DisplayFilterType::Mosaic,
-                CanvasFilterType::GaussianBlur => DisplayFilterType::GaussianBlur,
-                CanvasFilterType::Grayscale => DisplayFilterType::Grayscale,
-                CanvasFilterType::Inversion => DisplayFilterType::Inversion,
-                CanvasFilterType::Emboss => DisplayFilterType::Emboss,
-                CanvasFilterType::Brightness => DisplayFilterType::Brightness,
-                CanvasFilterType::RestoreBackground => DisplayFilterType::RestoreBackground,
-                CanvasFilterType::SmartErase => DisplayFilterType::SmartErase,
-            },
-            FilterData::normalized_strength(filter.strength),
-        ),
+        filter: spec,
         opacity: filter.opacity,
     })
 }
 
-pub(crate) fn scene_item_from_pen_filter(id: ElementId, filter: PenFilterData) -> SceneDisplayItem {
+pub(crate) fn scene_item_from_pen_filter(
+    id: ElementId,
+    filter: &PenFilterData,
+    revision: u64,
+) -> SceneDisplayItem {
+    let spec = match filter.paint {
+        MosaicPaint::Solid { solid_fill_color } => {
+            let geometry = snow_draw_engine_core::PathGeometry::from_commands(
+                revision,
+                filter.path_commands(),
+                filter.closed,
+            );
+            return scene_item_from_free_draw_preview(
+                id,
+                &FreeDrawPreview {
+                    geometry: Arc::new(geometry),
+                    brush_mode: Default::default(),
+                    pressure_geometry: None,
+                    stroke: solid_fill_color,
+                    stroke_width: filter.stroke_width,
+                    stroke_style: snow_draw_engine_document::StrokeStyle::Solid,
+                    fill: Default::default(),
+                    fill_style: snow_draw_engine_document::FillStyle::Solid,
+                    opacity: filter.opacity,
+                },
+            );
+        }
+        MosaicPaint::Effect {
+            filter_type,
+            strength,
+        } => effect_spec(filter_type, strength),
+    };
+    let (center, width, height) = filter.centerline_frame();
     SceneDisplayItem::Filter(FilterDisplayItem {
         id: display_item_id(id),
-        center_x: filter.center().x,
-        center_y: filter.center().y,
-        width: filter.width,
-        height: filter.height,
+        center_x: center.x,
+        center_y: center.y,
+        width,
+        height,
         rotation: filter.rotation,
         points: filter
-            .global_points()
-            .iter()
+            .coverage_points()
+            .into_iter()
             .map(|point| [point.x, point.y])
             .collect::<Vec<_>>()
             .into(),
         stroke_width: filter.stroke_width,
         is_pen_filter: true,
-        filter: FilterRenderSpec::resolve(
-            match filter.filter_type {
-                CanvasFilterType::Mosaic => DisplayFilterType::Mosaic,
-                CanvasFilterType::GaussianBlur => DisplayFilterType::GaussianBlur,
-                CanvasFilterType::Grayscale => DisplayFilterType::Grayscale,
-                CanvasFilterType::Inversion => DisplayFilterType::Inversion,
-                CanvasFilterType::Emboss => DisplayFilterType::Emboss,
-                CanvasFilterType::Brightness => DisplayFilterType::Brightness,
-                CanvasFilterType::RestoreBackground => DisplayFilterType::RestoreBackground,
-                CanvasFilterType::SmartErase => DisplayFilterType::SmartErase,
-            },
-            FilterData::normalized_strength(filter.strength),
-        ),
+        filter: spec,
         opacity: filter.opacity,
     })
 }
@@ -1595,19 +1628,7 @@ pub(crate) fn scene_item_from_pen_filter_preview(
             points: points.into(),
             stroke_width: preview.stroke_width,
             is_pen_filter: true,
-            filter: FilterRenderSpec::resolve(
-                match preview.filter_type {
-                    CanvasFilterType::Mosaic => DisplayFilterType::Mosaic,
-                    CanvasFilterType::GaussianBlur => DisplayFilterType::GaussianBlur,
-                    CanvasFilterType::Grayscale => DisplayFilterType::Grayscale,
-                    CanvasFilterType::Inversion => DisplayFilterType::Inversion,
-                    CanvasFilterType::Emboss => DisplayFilterType::Emboss,
-                    CanvasFilterType::Brightness => DisplayFilterType::Brightness,
-                    CanvasFilterType::RestoreBackground => DisplayFilterType::RestoreBackground,
-                    CanvasFilterType::SmartErase => DisplayFilterType::SmartErase,
-                },
-                FilterData::normalized_strength(preview.strength),
-            ),
+            filter: effect_spec(preview.filter_type, preview.strength),
             opacity: preview.opacity,
         }),
         bounds,

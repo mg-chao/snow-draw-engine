@@ -452,7 +452,7 @@ fn compose_scene_candidates(
         .as_ref()
         .is_some_and(|preview| {
             let kind = match preview {
-                ElementCreationPreview::Filter(filter) => Some(filter.filter_type),
+                ElementCreationPreview::Filter(filter) => filter.paint.effect_type(),
                 ElementCreationPreview::PenFilter(filter) => Some(filter.filter_type),
                 _ => None,
             };
@@ -1500,7 +1500,10 @@ mod tests {
                     center: Point::new(-400.0, 440.0),
                     width: 40.0,
                     height: 40.0,
-                    filter_type: snow_draw_engine_document::CanvasFilterType::Inversion,
+                    paint: snow_draw_engine_document::MosaicPaint::effect(
+                        snow_draw_engine_document::CanvasFilterType::Inversion,
+                        0.5,
+                    ),
                     ..Default::default()
                 },
             );

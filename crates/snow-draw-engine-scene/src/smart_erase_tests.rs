@@ -13,7 +13,7 @@ fn id(index: u32) -> ElementId {
 
 fn filter(kind: CanvasFilterType, opacity: f64) -> FilterData {
     FilterData {
-        filter_type: kind,
+        paint: snow_draw_engine_document::MosaicPaint::effect(kind, 0.5),
         center: Point::new(10_000.0, 10_000.0),
         width: 20.0,
         height: 30.0,

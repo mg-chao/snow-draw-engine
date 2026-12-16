@@ -130,15 +130,10 @@ impl Editor {
                 strength: 1.0,
                 opacity: 1.0,
                 stroke_width: self.state.default_brush_eraser.stroke_width,
+                ..Default::default()
             }
         } else {
-            let filter = &self.state.default_pen_filter;
-            FilterStyle {
-                filter_type: filter.filter_type,
-                strength: filter.strength,
-                opacity: filter.opacity,
-                stroke_width: filter.stroke_width,
-            }
+            self.state.default_pen_filter
         }
     }
 

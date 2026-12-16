@@ -39,6 +39,27 @@ pub struct FreeDrawData {
     pub opacity: f64,
 }
 
+pub(crate) fn stroke_transform(
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+    rotation: f64,
+) -> impl Fn(&[f64; 2]) -> Point<f64> {
+    let center = Point::new(x + width / 2.0, y + height / 2.0);
+    let (sine, cosine) = rotation.sin_cos();
+    move |point| {
+        let x = x + point[0] * width;
+        let y = y + point[1] * height;
+        let dx = x - center.x;
+        let dy = y - center.y;
+        Point::new(
+            center.x + dx * cosine - dy * sine,
+            center.y + dx * sine + dy * cosine,
+        )
+    }
+}
+
 impl FreeDrawData {
     pub fn from_global_vertices(
         vertices: &[Point<f64>],
@@ -123,19 +144,8 @@ impl FreeDrawData {
         ])
     }
 
-    fn vertex_transform(&self) -> impl Fn(&[f64; 2]) -> Point<f64> + '_ {
-        let center = Point::new(self.x + self.width / 2.0, self.y + self.height / 2.0);
-        let (sine, cosine) = self.rotation.sin_cos();
-        move |point| {
-            let x = self.x + point[0] * self.width;
-            let y = self.y + point[1] * self.height;
-            let dx = x - center.x;
-            let dy = y - center.y;
-            Point::new(
-                center.x + dx * cosine - dy * sine,
-                center.y + dx * sine + dy * cosine,
-            )
-        }
+    fn vertex_transform(&self) -> impl Fn(&[f64; 2]) -> Point<f64> {
+        stroke_transform(self.x, self.y, self.width, self.height, self.rotation)
     }
 
     pub fn path_commands(&self) -> Vec<PathCommand> {
@@ -211,46 +221,52 @@ pub fn validate_free_draw(data: &FreeDrawData) -> Result<(), ErrorCode> {
     Ok(())
 }
 
-pub fn free_draw_bounds(data: &FreeDrawData) -> DrawRect {
-    if data.brush_mode == snow_draw_engine_core::BrushMode::PressureSensitive {
-        // The Bézier control hull is conservative and needs no contour construction,
-        // flattening, hashing, or arc-length work during document spatial queries.
-        let mut bounds = [
-            f64::INFINITY,
-            f64::INFINITY,
-            f64::NEG_INFINITY,
-            f64::NEG_INFINITY,
-        ];
-        let mut include = |point: [f64; 2]| {
-            bounds[0] = bounds[0].min(point[0]);
-            bounds[1] = bounds[1].min(point[1]);
-            bounds[2] = bounds[2].max(point[0]);
-            bounds[3] = bounds[3].max(point[1]);
-        };
-        for command in data.path_commands() {
-            match command {
-                PathCommand::MoveTo { point } | PathCommand::LineTo { point } => include(point),
-                PathCommand::QuadTo { control, end } => {
-                    include(control);
-                    include(end);
-                }
-                PathCommand::CubicTo {
-                    control_1,
-                    control_2,
-                    end,
-                } => {
-                    include(control_1);
-                    include(control_2);
-                    include(end);
-                }
+pub(crate) fn path_control_bounds(commands: Vec<PathCommand>, outset: f64) -> DrawRect {
+    // The Bézier control hull is conservative and needs no contour construction,
+    // flattening, hashing, or arc-length work during document spatial queries.
+    let mut bounds = [
+        f64::INFINITY,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::NEG_INFINITY,
+    ];
+    let mut include = |point: [f64; 2]| {
+        bounds[0] = bounds[0].min(point[0]);
+        bounds[1] = bounds[1].min(point[1]);
+        bounds[2] = bounds[2].max(point[0]);
+        bounds[3] = bounds[3].max(point[1]);
+    };
+    for command in commands {
+        match command {
+            PathCommand::MoveTo { point } | PathCommand::LineTo { point } => include(point),
+            PathCommand::QuadTo { control, end } => {
+                include(control);
+                include(end);
+            }
+            PathCommand::CubicTo {
+                control_1,
+                control_2,
+                end,
+            } => {
+                include(control_1);
+                include(control_2);
+                include(end);
             }
         }
-        let outset = snow_draw_engine_core::pressure_radius(data.stroke_width, 1.0);
-        return DrawRect::new(
-            bounds[0] - outset,
-            bounds[1] - outset,
-            bounds[2] + outset,
-            bounds[3] + outset,
+    }
+    DrawRect::new(
+        bounds[0] - outset,
+        bounds[1] - outset,
+        bounds[2] + outset,
+        bounds[3] + outset,
+    )
+}
+
+pub fn free_draw_bounds(data: &FreeDrawData) -> DrawRect {
+    if data.brush_mode == snow_draw_engine_core::BrushMode::PressureSensitive {
+        return path_control_bounds(
+            data.path_commands(),
+            snow_draw_engine_core::pressure_radius(data.stroke_width, 1.0),
         );
     }
     let geometry = data.path_geometry(0);
@@ -373,7 +389,7 @@ pub fn free_draw_hit_test(data: &FreeDrawData, point: Point<f64>, tolerance: f64
     false
 }
 
-fn distance_to_segment(point: Point<f64>, start: Point<f64>, end: Point<f64>) -> f64 {
+pub(crate) fn distance_to_segment(point: Point<f64>, start: Point<f64>, end: Point<f64>) -> f64 {
     let delta = Point::new(end.x - start.x, end.y - start.y);
     let length_sq = delta.x * delta.x + delta.y * delta.y;
     if length_sq <= 1e-12 {

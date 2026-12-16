@@ -1,8 +1,8 @@
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use snow_draw_engine_core::{CornerRadii, ErrorCode, Point, SnapGuide, arrow::ArrowEndpointEdge};
 use snow_draw_engine_document::{
-    ArrowData, ArrowSuggestedBinding, ElementId, ElementKind, FilterData, MagnifierData,
-    PenFilterData, RectangleData, SerialNumberData, SerialNumberNumericType, TextData,
+    ArrowData, ArrowSuggestedBinding, ElementId, ElementKind, MagnifierData, RectangleData,
+    SerialNumberData, SerialNumberNumericType, TextData,
 };
 use snow_draw_engine_interaction::{CursorStyle, PointerButton};
 use snow_draw_engine_model::DocumentModel;
@@ -141,6 +141,7 @@ pub(crate) struct EraserState {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct CreateFreeDrawState {
+    pub(crate) mosaic: bool,
     pub(crate) pointer_id: u32,
     pub(crate) builder: crate::free_draw_workflow::StreamingFreeDrawBuilder,
     pub(crate) continuation: Option<crate::free_draw_workflow::FreeDrawContinuation>,
@@ -575,9 +576,8 @@ pub(crate) struct EditorState {
     pub(crate) default_free_draw_style: ShapeStyle,
     pub(crate) default_rectangle_highlight_style: ShapeStyle,
     pub(crate) default_pen_highlight_style: ShapeStyle,
-    pub(crate) default_filter: FilterData,
-    pub(crate) default_filter_stroke_width: f64,
-    pub(crate) default_pen_filter: PenFilterData,
+    pub(crate) default_filter: crate::FilterStyle,
+    pub(crate) default_pen_filter: crate::FilterStyle,
     pub(crate) default_brush_eraser: crate::BrushEraserStyle,
     pub(crate) default_text: TextData,
     pub(crate) default_serial_number: SerialNumberData,
@@ -616,31 +616,13 @@ impl EditorState {
     }
 
     pub(crate) fn with_style_defaults(default_styles: &EditorStyleDefaults) -> Self {
-        let default_filter = FilterData {
-            filter_type: default_styles.rectangle_filter.filter_type,
-            strength: if default_styles.rectangle_filter.filter_type
-                == snow_draw_engine_document::CanvasFilterType::SmartErase
-            {
-                0.5
-            } else {
-                default_styles.rectangle_filter.strength
-            },
-            opacity: default_styles.rectangle_filter.opacity,
-            ..FilterData::default()
-        };
-        let default_pen_filter = PenFilterData {
-            filter_type: default_styles.pen_filter.filter_type,
-            strength: if default_styles.pen_filter.filter_type
-                == snow_draw_engine_document::CanvasFilterType::SmartErase
-            {
-                0.5
-            } else {
-                default_styles.rectangle_filter.strength
-            },
-            opacity: default_styles.pen_filter.opacity,
-            stroke_width: default_styles.pen_filter.stroke_width,
-            ..PenFilterData::default()
-        };
+        let default_filter = default_styles.rectangle_filter.normalized();
+        let default_pen_filter = crate::FilterStyle {
+            strength: default_styles.rectangle_filter.strength,
+            solid_fill_color: default_filter.solid_fill_color,
+            ..default_styles.pen_filter
+        }
+        .normalized();
         let default_text = TextData {
             color: default_styles.text.color,
             font_size: default_styles.text.font_size,
@@ -720,7 +702,6 @@ impl EditorState {
             default_rectangle_highlight_style: default_styles.rectangle_highlight,
             default_pen_highlight_style: default_styles.pen_highlight,
             default_filter,
-            default_filter_stroke_width: default_styles.rectangle_filter.stroke_width,
             default_pen_filter,
             default_brush_eraser: default_styles.brush_eraser,
             default_text,

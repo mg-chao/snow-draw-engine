@@ -129,24 +129,46 @@ fn creating_a_filter_does_not_snap_to_nearby_elements() {
 
 #[test]
 fn moving_a_filter_does_not_snap_to_nearby_elements() {
-    let (mut engine, viewport, _) = setup_with_rectangle();
-    let filter_id = create_element(
-        &mut engine,
-        viewport,
-        ActiveTool::RectangleFilter,
-        (100.0, 450.0),
-        (180.0, 530.0),
-    );
-    select(&mut engine, viewport, filter_id);
-    // Raw move by (207, 0) puts the filter min_x at -93, seven pixels from
-    // the rectangle min_x at -100; snapping would shift the center to -60.
-    pointer(&mut engine, viewport, PointerEventType::Down, 140.0, 490.0);
-    pointer(&mut engine, viewport, PointerEventType::Move, 347.0, 490.0);
-    assert_eq!(snap_guide_count(&engine, viewport), 0);
-    pointer(&mut engine, viewport, PointerEventType::Up, 347.0, 490.0);
+    for solid_fill in [false, true] {
+        let (mut engine, viewport, _) = setup_with_rectangle();
+        engine
+            .set_viewport_filter_creation_style(
+                viewport,
+                FilterStyle {
+                    solid_fill,
+                    solid_fill_color: snow_draw_engine_core::ColorRgba8::default(),
+                    ..Default::default()
+                },
+                snow_draw_engine_editor::FILTER_STYLE_PROPERTY_ALL,
+                ActiveTool::RectangleFilter,
+            )
+            .unwrap();
+        let filter_id = create_element(
+            &mut engine,
+            viewport,
+            ActiveTool::RectangleFilter,
+            (100.0, 450.0),
+            (180.0, 530.0),
+        );
+        // A fully transparent fill retains the same selectable interior as an effect.
+        let center = engine.model.filter(filter_id).unwrap().center;
+        assert_eq!(
+            engine
+                .hit_quick_selection_at(viewport, center, PointerButton::Secondary)
+                .unwrap(),
+            Some(filter_id)
+        );
+        select(&mut engine, viewport, filter_id);
+        // Raw move by (207, 0) puts the filter min_x at -93, seven pixels from
+        // the rectangle min_x at -100; snapping would shift the center to -60.
+        pointer(&mut engine, viewport, PointerEventType::Down, 140.0, 490.0);
+        pointer(&mut engine, viewport, PointerEventType::Move, 347.0, 490.0);
+        assert_eq!(snap_guide_count(&engine, viewport), 0);
+        pointer(&mut engine, viewport, PointerEventType::Up, 347.0, 490.0);
 
-    let filter = engine.model.filter(filter_id).unwrap();
-    assert_eq!(filter.center, Point::new(-53.0, 190.0));
+        let filter = engine.model.filter(filter_id).unwrap();
+        assert_eq!(filter.center, Point::new(-53.0, 190.0));
+    }
 }
 
 #[test]

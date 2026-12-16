@@ -1,10 +1,10 @@
 use crate::{
     CanvasFilterType, Document, DocumentDelta, ElementData, ElementId, ElementKind, ElementMeta,
-    FilterData, Operation, Transaction,
+    FilterData, MosaicPaint, Operation, Transaction,
 };
 use serde::{Deserialize, Serialize};
 use snow_draw_engine_core::{DrawRect, ErrorCode, Point};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AutoFilterRegion {
@@ -21,6 +21,10 @@ pub struct AutoFilterRegionRecord {
 
 impl AutoFilterRegionRecord {
     pub fn validate(&self) -> Result<(), ErrorCode> {
+        self.validated_ids().map(drop)
+    }
+
+    fn validated_ids(&self) -> Result<HashSet<u64>, ErrorCode> {
         let valid = |r: DrawRect| {
             [r.min_x, r.min_y, r.max_x, r.max_y]
                 .iter()
@@ -28,19 +32,16 @@ impl AutoFilterRegionRecord {
                 && r.width() > 0.0
                 && r.height() > 0.0
         };
-        let mut ids = HashSet::new();
-        if !valid(self.source_bounds)
-            || self.regions.len() > 100_000
-            || self.regions.iter().any(|r| {
-                !valid(r.bounds)
-                    || !ids.insert(r.id)
-                    || r.category.is_empty()
-                    || r.category.len() > 128
-            })
-        {
+        if !valid(self.source_bounds) || self.regions.len() > 100_000 {
             return Err(ErrorCode::InvalidArgument);
         }
-        Ok(())
+        let mut ids = HashSet::with_capacity(self.regions.len());
+        if self.regions.iter().any(|r| {
+            !valid(r.bounds) || !ids.insert(r.id) || r.category.is_empty() || r.category.len() > 128
+        }) {
+            return Err(ErrorCode::InvalidArgument);
+        }
+        Ok(ids)
     }
 
     pub fn region_at(&self, point: Point<f64>) -> Option<&AutoFilterRegion> {
@@ -66,12 +67,27 @@ impl Document {
     }
 
     pub fn auto_filter_fill(&self, region: u64) -> Option<(ElementId, &FilterData)> {
-        self.paint_order.iter().find_map(|id| {
-            self.filter(*id)
-                .ok()
-                .filter(|f| f.auto_region_id == Some(region))
-                .map(|f| (*id, f))
+        self.auto_fills()
+            .find_map(|(key, fill)| (key == region).then_some(fill))
+    }
+
+    fn auto_fills(&self) -> impl Iterator<Item = (u64, (ElementId, &FilterData))> {
+        self.paint_order.iter().filter_map(|&id| {
+            let fill = self.filter(id).ok()?;
+            Some((fill.auto_region_id?, (id, fill)))
         })
+    }
+
+    /// Index once per marquee or batch, keeping single-point lookups allocation-free.
+    pub fn auto_filter_lookup<'a>(
+        &'a self,
+        count: usize,
+    ) -> impl Fn(u64) -> Option<(ElementId, &'a FilterData)> {
+        let index = (count > 1).then(|| self.auto_fills().collect::<HashMap<_, _>>());
+        move |region| match &index {
+            Some(fills) => fills.get(&region).copied(),
+            None => self.auto_filter_fill(region),
+        }
     }
 
     pub fn auto_filter_record_transaction(
@@ -102,39 +118,51 @@ impl Document {
         strength: f64,
         toggle: bool,
     ) -> Transaction {
+        let requested: HashSet<_> = ids.iter().copied().collect();
+        self.paint_regions_transaction(
+            &requested,
+            MosaicPaint::effect(filter_type, strength),
+            toggle,
+        )
+    }
+
+    pub fn paint_regions_transaction(
+        &self,
+        ids: &HashSet<u64>,
+        paint: MosaicPaint,
+        toggle: bool,
+    ) -> Transaction {
         let mut transaction = Transaction::new("fill filter regions");
         let Some(record) = &self.auto_filter_regions else {
             return transaction;
         };
+        if ids.is_empty() {
+            return transaction;
+        }
         let mut next = self.peek_next_element_id();
-        let mut visited = HashSet::new();
+        let lookup = self.auto_filter_lookup(ids.len());
         for region in record.regions.iter().filter(|r| ids.contains(&r.id)) {
-            if !visited.insert(region.id) {
-                continue;
-            }
-            let current = self.auto_filter_fill(region.id);
-            if let Some((id, fill)) = current
-                && toggle
-                && fill.filter_type == filter_type
-            {
-                transaction.remove_element(id);
-                continue;
-            }
-            let fill = FilterData {
-                auto_region_id: Some(region.id),
-                center: region.bounds.center(),
-                width: region.bounds.width(),
-                height: region.bounds.height(),
-                filter_type,
-                strength: FilterData::normalized_strength(strength),
-                ..FilterData::default()
-            };
-            if let Some((id, previous)) = current {
-                if previous != &fill {
-                    transaction.update_filter(id, fill);
+            if let Some((id, fill)) = lookup(region.id) {
+                if fill.paint.matches_region(paint) {
+                    if toggle {
+                        transaction.remove_element(id);
+                    }
+                } else {
+                    transaction.update_filter(id, FilterData { paint, ..*fill });
                 }
             } else {
-                transaction.insert_filter(next, ElementMeta::default(), fill);
+                transaction.insert_filter(
+                    next,
+                    ElementMeta::default(),
+                    FilterData {
+                        auto_region_id: Some(region.id),
+                        center: region.bounds.center(),
+                        width: region.bounds.width(),
+                        height: region.bounds.height(),
+                        paint,
+                        ..FilterData::default()
+                    },
+                );
                 next.index += 1;
             }
         }
@@ -185,21 +213,19 @@ impl Document {
     }
 
     pub(crate) fn validate_auto_filters(&self) -> Result<(), ErrorCode> {
-        if let Some(record) = &self.auto_filter_regions {
-            record.validate()?;
-        }
-        let mut filled = HashSet::new();
+        let mut available = self
+            .auto_filter_regions
+            .as_ref()
+            .map(AutoFilterRegionRecord::validated_ids)
+            .transpose()?
+            .unwrap_or_default();
         for element in self.slots.iter().flatten() {
             if let ElementData::Filter(fill) = &element.data
                 && let Some(region) = fill.auto_region_id
-                && (fill.filter_type == CanvasFilterType::SmartErase
+                && (fill.paint.is_smart_erase()
                     || fill.opacity != 1.0
                     || fill.rotation != 0.0
-                    || !filled.insert(region)
-                    || !self
-                        .auto_filter_regions
-                        .as_ref()
-                        .is_some_and(|r| r.regions.iter().any(|r| r.id == region)))
+                    || !available.remove(&region))
             {
                 return Err(ErrorCode::InvalidArgument);
             }

@@ -782,19 +782,40 @@ fn filter_single_changed_property(old: &FilterData, new: &FilterData) -> Option<
     if old == new {
         return None;
     }
-    let mut normalized = *old;
-    normalized.filter_type = new.filter_type;
-    if normalized == *new {
-        return Some(0);
+    if (FilterData {
+        opacity: new.opacity,
+        ..*old
+    }) == *new
+    {
+        return Some(2);
     }
-    normalized = *old;
-    normalized.strength = new.strength;
-    if normalized == *new {
-        return Some(1);
+    if (FilterData {
+        paint: new.paint,
+        ..*old
+    }) != *new
+    {
+        return None;
     }
-    normalized = *old;
-    normalized.opacity = new.opacity;
-    (normalized == *new).then_some(2)
+    use snow_draw_engine_document::MosaicPaint::Effect;
+    match (old.paint, new.paint) {
+        (
+            Effect {
+                filter_type: a,
+                strength: x,
+            },
+            Effect {
+                filter_type: b,
+                strength: y,
+            },
+        ) => {
+            if a == b {
+                Some(1)
+            } else {
+                (x == y).then_some(0)
+            }
+        }
+        _ => None,
+    }
 }
 
 fn filter_update_data_equal(lhs: &Transaction, rhs: &Transaction) -> bool {
@@ -969,7 +990,7 @@ mod tests {
         transaction.update_filter(
             filter_id,
             FilterData {
-                strength,
+                paint: snow_draw_engine_document::MosaicPaint::effect(Default::default(), strength),
                 ..FilterData::default()
             },
         );

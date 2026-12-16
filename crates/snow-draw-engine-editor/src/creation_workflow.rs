@@ -759,6 +759,27 @@ impl Editor {
         }
     }
 
+    fn rectangle_filter(&self, rect: RectangleData) -> FilterData {
+        let style = if self.active_tool() == ActiveTool::RectangleEraser {
+            FilterStyle {
+                filter_type: snow_draw_engine_document::CanvasFilterType::RestoreBackground,
+                strength: 1.0,
+                ..Default::default()
+            }
+        } else {
+            self.state.default_filter
+        };
+        FilterData {
+            center: rect.center,
+            width: rect.width,
+            height: rect.height,
+            rotation: rect.rotation,
+            paint: style.paint(),
+            opacity: style.opacity,
+            auto_region_id: None,
+        }
+    }
+
     pub(crate) fn handle_rectangle_pointer_move(
         &mut self,
         document: &DocumentModel,
@@ -787,23 +808,7 @@ impl Editor {
             self.active_tool(),
             ActiveTool::RectangleFilter | ActiveTool::RectangleEraser
         ) {
-            preview.map(|rect| {
-                let mut filter = if self.active_tool() == ActiveTool::RectangleEraser {
-                    FilterData {
-                        filter_type: snow_draw_engine_document::CanvasFilterType::RestoreBackground,
-                        strength: 1.0,
-                        opacity: 1.0,
-                        ..FilterData::default()
-                    }
-                } else {
-                    self.state.default_filter
-                };
-                filter.center = rect.center;
-                filter.width = rect.width;
-                filter.height = rect.height;
-                filter.rotation = rect.rotation;
-                ElementCreationPreview::Filter(filter)
-            })
+            preview.map(|rect| ElementCreationPreview::Filter(self.rectangle_filter(rect)))
         } else if self.active_tool() == ActiveTool::SpeechBubble {
             preview.map(|mut body| {
                 body.corner_radii = self.state.default_speech_bubble_style.corner_radii;
@@ -895,20 +900,7 @@ impl Editor {
                 self.active_tool(),
                 ActiveTool::RectangleFilter | ActiveTool::RectangleEraser
             ) {
-                let mut filter = if self.active_tool() == ActiveTool::RectangleEraser {
-                    FilterData {
-                        filter_type: snow_draw_engine_document::CanvasFilterType::RestoreBackground,
-                        strength: 1.0,
-                        opacity: 1.0,
-                        ..FilterData::default()
-                    }
-                } else {
-                    self.state.default_filter
-                };
-                filter.center = rect.center;
-                filter.width = rect.width;
-                filter.height = rect.height;
-                filter.rotation = rect.rotation;
+                let filter = self.rectangle_filter(rect);
                 validate_filter(&filter)?;
                 let mut transaction =
                     Transaction::new(if self.active_tool() == ActiveTool::RectangleEraser {
@@ -2173,8 +2165,10 @@ mod line_creation_tests {
         let ElementData::Filter(filter) = &document.element(id).unwrap().data else {
             panic!("Filter should retain its first-class document identity");
         };
-        assert_eq!(filter.filter_type, CanvasFilterType::Mosaic);
-        assert_eq!(filter.strength, 0.5);
+        assert_eq!(
+            filter.paint,
+            snow_draw_engine_document::MosaicPaint::effect(CanvasFilterType::Mosaic, 0.5)
+        );
         assert_eq!(filter.opacity, 1.0);
         assert_eq!(filter.center, Point::new(50.0, 40.0));
         assert_eq!((filter.width, filter.height), (80.0, 40.0));

@@ -444,7 +444,13 @@ impl Editor {
                 })
             }
             ToolEmptyCanvasAction::CreatePenFilter => {
-                self.begin_pen_filter_creation(event.pointer_id, canvas_point);
+                if self.active_tool() == ActiveTool::PenFilter
+                    && self.state.default_pen_filter.solid_fill
+                {
+                    self.begin_free_draw_creation(event, canvas_point);
+                } else {
+                    self.begin_pen_filter_creation(event.pointer_id, canvas_point);
+                }
                 Ok(InteractionOutput {
                     consumed: true,
                     capture: self.capture_command_for_start(event.pointer_id),

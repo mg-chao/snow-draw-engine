@@ -238,39 +238,170 @@ pub fn catmull_rom_path_commands(
     if vertices.is_empty() {
         return Vec::new();
     }
-    let edge_count = if closed {
-        vertices.len()
-    } else {
-        vertices.len().saturating_sub(1)
-    };
-    let mut commands = Vec::with_capacity(edge_count + 1);
+    let mut commands = Vec::with_capacity(vertices.len() + usize::from(closed));
     commands.push(PathCommand::MoveTo {
         point: point_array(vertices[0]),
     });
-    for edge in 0..edge_count {
-        let start = vertices[edge];
-        let end = vertices[(edge + 1) % vertices.len()];
-        if segment_modes.get(edge).copied().unwrap_or_default() == PathSegmentMode::Straight {
-            commands.push(PathCommand::LineTo {
-                point: point_array(end),
-            });
-            continue;
-        }
-        let previous = neighbor_before(vertices, edge, closed);
-        let next = neighbor_after(vertices, edge, closed);
-        if let Some((control_1, control_2)) = centripetal_controls(previous, start, end, next) {
+    for segment in catmull_rom_segments(vertices, segment_modes, closed) {
+        if let Some((control_1, control_2)) = segment.controls {
             commands.push(PathCommand::CubicTo {
                 control_1: point_array(control_1),
                 control_2: point_array(control_2),
-                end: point_array(end),
+                end: point_array(segment.end),
             });
         } else {
             commands.push(PathCommand::LineTo {
-                point: point_array(end),
+                point: point_array(segment.end),
             });
         }
     }
     commands
+}
+
+/// Tight centerline bounds without allocating a path or computing its arc length.
+pub fn catmull_rom_bounds(
+    vertices: &[Point<f64>],
+    segment_modes: &[PathSegmentMode],
+    closed: bool,
+) -> Option<DrawRect> {
+    let first = *vertices.first()?;
+    let mut bounds = line_bounds(first, first);
+    for segment in catmull_rom_segments(vertices, segment_modes, closed) {
+        let rect = match segment.controls {
+            Some((a, b)) => cubic_bounds(segment.start, a, b, segment.end),
+            None => line_bounds(segment.start, segment.end),
+        };
+        bounds = union_optional(Some(bounds), rect);
+    }
+    Some(bounds)
+}
+
+struct CatmullRomSegment {
+    start: Point<f64>,
+    end: Point<f64>,
+    controls: Option<(Point<f64>, Point<f64>)>,
+}
+
+fn catmull_rom_segments(
+    vertices: &[Point<f64>],
+    modes: &[PathSegmentMode],
+    closed: bool,
+) -> impl Iterator<Item = CatmullRomSegment> {
+    let count = vertices.len().saturating_sub(usize::from(!closed));
+    (0..count).map(move |edge| {
+        let start = vertices[edge];
+        let end = vertices[(edge + 1) % vertices.len()];
+        let controls = if modes.get(edge) == Some(&PathSegmentMode::Straight) {
+            None
+        } else {
+            centripetal_controls(
+                neighbor_before(vertices, edge, closed),
+                start,
+                end,
+                neighbor_after(vertices, edge, closed),
+            )
+        };
+        CatmullRomSegment {
+            start,
+            end,
+            controls,
+        }
+    })
+}
+
+pub(crate) fn command_end(command: PathCommand) -> Point<f64> {
+    let point = match command {
+        PathCommand::MoveTo { point } | PathCommand::LineTo { point } => point,
+        PathCommand::QuadTo { end, .. } | PathCommand::CubicTo { end, .. } => end,
+    };
+    Point::new(point[0], point[1])
+}
+
+pub(crate) fn evaluate_segment(start: Point<f64>, command: PathCommand, t: f64) -> Point<f64> {
+    let end = command_end(command);
+    let mt = 1.0 - t;
+    match command {
+        PathCommand::CubicTo {
+            control_1: a,
+            control_2: b,
+            ..
+        } => Point::new(
+            mt.powi(3) * start.x
+                + 3.0 * mt * mt * t * a[0]
+                + 3.0 * mt * t * t * b[0]
+                + t.powi(3) * end.x,
+            mt.powi(3) * start.y
+                + 3.0 * mt * mt * t * a[1]
+                + 3.0 * mt * t * t * b[1]
+                + t.powi(3) * end.y,
+        ),
+        PathCommand::QuadTo { control: c, .. } => Point::new(
+            mt * mt * start.x + 2.0 * mt * t * c[0] + t * t * end.x,
+            mt * mt * start.y + 2.0 * mt * t * c[1] + t * t * end.y,
+        ),
+        _ => Point::new(
+            start.x + (end.x - start.x) * t,
+            start.y + (end.y - start.y) * t,
+        ),
+    }
+}
+
+pub(crate) fn flatten_interval(
+    start: Point<f64>,
+    command: PathCommand,
+    extra_error: &impl Fn(f64, f64, f64) -> f64,
+    a: f64,
+    b: f64,
+    depth: u8,
+    emit: &mut impl FnMut(f64, Point<f64>),
+) {
+    const TOLERANCE: f64 = 0.125;
+    let pa = evaluate_segment(start, command, a);
+    let pb = evaluate_segment(start, command, b);
+    let mid = (a + b) * 0.5;
+    let dx = pb.x - pa.x;
+    let dy = pb.y - pa.y;
+    let chord_sq = dx * dx + dy * dy;
+    let deviation = |t: f64| {
+        let p = evaluate_segment(start, command, t);
+        let ratio = if chord_sq <= 1e-18 {
+            0.0
+        } else {
+            (((p.x - pa.x) * dx + (p.y - pa.y) * dy) / chord_sq).clamp(0.0, 1.0)
+        };
+        (p.x - pa.x - ratio * dx).hypot(p.y - pa.y - ratio * dy)
+    };
+    let bend = deviation(mid)
+        .max(deviation((a + mid) * 0.5))
+        .max(deviation((mid + b) * 0.5));
+    if depth < 10 && (bend > TOLERANCE || extra_error(a, mid, b) > TOLERANCE) {
+        flatten_interval(start, command, extra_error, a, mid, depth + 1, emit);
+        flatten_interval(start, command, extra_error, mid, b, depth + 1, emit);
+    } else {
+        emit(b, pb);
+    }
+}
+
+/// Approximate one continuous centerline at the same tolerance as the brush renderer.
+pub fn flatten_centerline(commands: &[PathCommand]) -> Vec<Point<f64>> {
+    let mut points = Vec::with_capacity(commands.len());
+    for &command in commands {
+        match (command, points.last().copied()) {
+            (PathCommand::MoveTo { .. } | PathCommand::LineTo { .. }, _) | (_, None) => {
+                points.push(command_end(command));
+            }
+            (_, Some(start)) => flatten_interval(
+                start,
+                command,
+                &|_, _, _| 0.0,
+                0.0,
+                1.0,
+                0,
+                &mut |_, point| points.push(point),
+            ),
+        }
+    }
+    points
 }
 
 fn point_array(point: Point<f64>) -> [f64; 2] {

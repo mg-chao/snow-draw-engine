@@ -4,7 +4,7 @@ use super::*;
 pub(crate) struct AutoFilterInteraction {
     start: Option<(u32, Point<f64>, Point<f64>, u64)>,
     hover: Option<Point<f64>>,
-    hits: Vec<u64>,
+    hits: std::collections::HashSet<u64>,
 }
 
 impl Editor {
@@ -50,15 +50,17 @@ impl Editor {
                     let dragging = (event.position.x - start_view.x)
                         .hypot(event.position.y - start_view.y)
                         >= POINTER_DRAG_THRESHOLD;
-                    self.state.auto_filter.hits =
-                        if let Some(record) = document.auto_filter_regions() {
-                            if dragging {
-                                let bounds = DrawRect::new(
-                                    start.x.min(point.x),
-                                    start.y.min(point.y),
-                                    start.x.max(point.x),
-                                    start.y.max(point.y),
-                                );
+                    let hits = &mut self.state.auto_filter.hits;
+                    hits.clear();
+                    if let Some(record) = document.auto_filter_regions() {
+                        if dragging {
+                            let bounds = DrawRect::new(
+                                start.x.min(point.x),
+                                start.y.min(point.y),
+                                start.x.max(point.x),
+                                start.y.max(point.y),
+                            );
+                            hits.extend(
                                 record
                                     .regions
                                     .iter()
@@ -68,17 +70,12 @@ impl Editor {
                                             && r.bounds.min_y < bounds.max_y
                                             && r.bounds.max_y > bounds.min_y
                                     })
-                                    .map(|r| r.id)
-                                    .collect()
-                            } else {
-                                record
-                                    .region_at(point)
-                                    .map(|r| vec![r.id])
-                                    .unwrap_or_default()
-                            }
-                        } else {
-                            Vec::new()
-                        };
+                                    .map(|r| r.id),
+                            );
+                        } else if let Some(region) = record.region_at(point) {
+                            hits.insert(region.id);
+                        }
+                    }
                     self.set_marquee(if dragging {
                         selection_marquee_rectangle(start, point, self.camera().zoom)
                     } else {
@@ -86,10 +83,9 @@ impl Editor {
                     });
                     if event.event_type == PointerEventType::Up {
                         let style = self.filter_style(document);
-                        let transaction = document.auto_filter_fill_transaction(
+                        let transaction = document.paint_regions_transaction(
                             &self.state.auto_filter.hits,
-                            style.filter_type,
-                            style.strength,
+                            style.paint(),
                             true,
                         );
                         self.cancel_interaction();
@@ -139,53 +135,56 @@ impl Editor {
         let Some(record) = document.auto_filter_regions() else {
             return Vec::new();
         };
-        let hits = if self.state.auto_filter.start.is_some() {
-            self.state.auto_filter.hits.clone()
+        let paint = self.filter_style(document).paint();
+        let hits = &self.state.auto_filter.hits;
+        let dragging = self.state.auto_filter.start.is_some();
+        let lookup = document.auto_filter_lookup(if dragging { hits.len() } else { 1 });
+        let highlight = |region: &snow_draw_engine_document::AutoFilterRegion| {
+            let mut rect = selection_marquee_rectangle(
+                Point::new(region.bounds.min_x, region.bounds.min_y),
+                Point::new(region.bounds.max_x, region.bounds.max_y),
+                self.camera().zoom,
+            )?;
+            let success =
+                lookup(region.id).is_some_and(|(_, fill)| fill.paint.matches_region(paint));
+            let color = if success {
+                snow_draw_engine_core::ColorRgba8 {
+                    r: 0x52,
+                    g: 0xc4,
+                    b: 0x1a,
+                    a: 255,
+                }
+            } else {
+                snow_draw_engine_core::ColorRgba8 {
+                    r: 0xff,
+                    g: 0x4d,
+                    b: 0x4f,
+                    a: 255,
+                }
+            };
+            rect.stroke = color;
+            rect.fill = snow_draw_engine_core::ColorRgba8 {
+                a: rect.fill.a,
+                ..color
+            };
+            Some(rect)
+        };
+        if dragging {
+            record
+                .regions
+                .iter()
+                .filter(|r| hits.contains(&r.id))
+                .filter_map(highlight)
+                .collect()
         } else {
             self.state
                 .auto_filter
                 .hover
                 .and_then(|p| record.region_at(p))
-                .map(|r| vec![r.id])
-                .unwrap_or_default()
-        };
-        let style = self.filter_style(document);
-        record
-            .regions
-            .iter()
-            .filter(|r| hits.contains(&r.id))
-            .filter_map(|region| {
-                let mut rect = selection_marquee_rectangle(
-                    Point::new(region.bounds.min_x, region.bounds.min_y),
-                    Point::new(region.bounds.max_x, region.bounds.max_y),
-                    self.camera().zoom,
-                )?;
-                let success = document
-                    .auto_filter_fill(region.id)
-                    .is_some_and(|(_, fill)| fill.filter_type == style.filter_type);
-                let color = if success {
-                    snow_draw_engine_core::ColorRgba8 {
-                        r: 0x52,
-                        g: 0xc4,
-                        b: 0x1a,
-                        a: 255,
-                    }
-                } else {
-                    snow_draw_engine_core::ColorRgba8 {
-                        r: 0xff,
-                        g: 0x4d,
-                        b: 0x4f,
-                        a: 255,
-                    }
-                };
-                rect.stroke = color;
-                rect.fill = snow_draw_engine_core::ColorRgba8 {
-                    a: rect.fill.a,
-                    ..color
-                };
-                Some(rect)
-            })
-            .collect()
+                .and_then(highlight)
+                .into_iter()
+                .collect()
+        }
     }
 }
 

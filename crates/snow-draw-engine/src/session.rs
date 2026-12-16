@@ -12,8 +12,8 @@ use crate::{Engine, history::HistoryStore};
 
 // Persisted counters became authoritative for badge creation in version 9.
 const SERIAL_NUMBER_COUNTERS_SESSION_SCHEMA_VERSION: u32 = 9;
-pub const DOCUMENT_SESSION_SCHEMA_VERSION: u32 = 17;
-pub const DOCUMENT_HISTORY_SCHEMA_VERSION: u32 = 12;
+pub const DOCUMENT_SESSION_SCHEMA_VERSION: u32 = 18;
+pub const DOCUMENT_HISTORY_SCHEMA_VERSION: u32 = 13;
 pub const MAX_DOCUMENT_SESSION_BYTES: usize = 16 * 1024 * 1024;
 
 pub type TextLayoutMeasurer<'a> = dyn FnMut(&TextData) -> Result<TextLayoutSize, ErrorCode> + 'a;
@@ -286,6 +286,39 @@ mod tests {
         WatermarkConfig, WatermarkTemplateApplicationTime,
     };
     use snow_draw_engine_editor::ActiveTool;
+
+    #[test]
+    fn filter_defaults_read_version_17_geometry_and_upgrade_to_style_only() {
+        let mut legacy: serde_json::Value =
+            serde_json::from_slice(&Engine::default().serialize_document_session().unwrap())
+                .unwrap();
+        legacy["schemaVersion"] = 17.into();
+        let editor = &mut legacy["editor"];
+        editor["filter"] = serde_json::json!({
+            "center": {"x":0.0,"y":0.0}, "width":0.0,"height":0.0,"rotation":0.0,
+            "filter_type":"GaussianBlur", "strength":0.32, "opacity":0.75
+        });
+        editor["rectangleFilterStrokeWidth"] = 6.0.into();
+        editor["penFilter"] = serde_json::json!({
+            "x":0.0,"y":0.0,"width":1.0,"height":1.0,"rotation":0.0,
+            "points":[[0.0,0.0],[1.0,1.0]], "filter_type":"Mosaic",
+            "strength":0.32, "stroke_width":17.0,"opacity":0.5
+        });
+        let engine =
+            Engine::from_serialized_document_session(&serde_json::to_vec(&legacy).unwrap())
+                .unwrap();
+        let upgraded: serde_json::Value =
+            serde_json::from_slice(&engine.serialize_document_session().unwrap()).unwrap();
+        assert_eq!(upgraded["schemaVersion"], 18);
+        let defaults = &upgraded["editor"];
+        assert_eq!(defaults["filter"]["filter_type"], "GaussianBlur");
+        assert_eq!(defaults["filter"]["stroke_width"], 6.0);
+        assert_eq!(defaults["penFilter"]["strength"], 0.32);
+        assert_eq!(defaults["penFilter"]["stroke_width"], 17.0);
+        assert!(defaults["filter"].get("center").is_none());
+        assert!(defaults["penFilter"].get("points").is_none());
+        assert!(defaults.get("rectangleFilterStrokeWidth").is_none());
+    }
 
     #[test]
     fn bound_creation_styles_round_trip_and_legacy_sessions_seed_from_standalone() {
@@ -643,8 +676,11 @@ mod tests {
             emboss_id,
             ElementMeta::default(),
             FilterData {
-                filter_type: CanvasFilterType::Emboss,
-                strength: 0.75,
+                paint: snow_draw_engine_document::MosaicPaint::effect(
+                    CanvasFilterType::Emboss,
+                    0.75,
+                ),
+
                 ..FilterData::default()
             },
         );
@@ -657,8 +693,13 @@ mod tests {
 
         let restored = Engine::from_serialized_document_session(&bytes).unwrap();
         assert_eq!(
-            restored.model.filter(emboss_id).unwrap().filter_type,
-            CanvasFilterType::Emboss
+            restored
+                .model
+                .filter(emboss_id)
+                .unwrap()
+                .paint
+                .effect_type(),
+            Some(CanvasFilterType::Emboss)
         );
         assert_eq!(restored.editor.persisted(), engine.editor.persisted());
 
@@ -693,8 +734,11 @@ mod tests {
             brightness_id,
             ElementMeta::default(),
             FilterData {
-                filter_type: CanvasFilterType::Brightness,
-                strength: 0.75,
+                paint: snow_draw_engine_document::MosaicPaint::effect(
+                    CanvasFilterType::Brightness,
+                    0.75,
+                ),
+
                 ..FilterData::default()
             },
         );
@@ -707,8 +751,13 @@ mod tests {
 
         let restored = Engine::from_serialized_document_session(&bytes).unwrap();
         assert_eq!(
-            restored.model.filter(brightness_id).unwrap().filter_type,
-            CanvasFilterType::Brightness
+            restored
+                .model
+                .filter(brightness_id)
+                .unwrap()
+                .paint
+                .effect_type(),
+            Some(CanvasFilterType::Brightness)
         );
         assert_eq!(restored.editor.persisted(), engine.editor.persisted());
     }

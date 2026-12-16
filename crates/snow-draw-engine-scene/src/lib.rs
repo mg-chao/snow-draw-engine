@@ -1582,9 +1582,7 @@ fn smart_erase_items_for_ids(
         } else {
             match &element.data {
                 ElementData::Filter(f) => item_conversions::scene_item_from_filter(id, *f),
-                ElementData::PenFilter(f) => {
-                    item_conversions::scene_item_from_pen_filter(id, f.clone())
-                }
+                ElementData::PenFilter(f) => item_conversions::scene_item_from_pen_filter(id, f, 0),
                 _ => continue,
             }
         };
@@ -1595,9 +1593,7 @@ fn smart_erase_items_for_ids(
     }
     let id = model.peek_next_element_id();
     let creation = match presentation.creation_preview.as_ref() {
-        Some(ElementCreationPreview::Filter(f))
-            if f.filter_type == CanvasFilterType::SmartErase =>
-        {
+        Some(ElementCreationPreview::Filter(f)) if f.paint.is_smart_erase() => {
             Some(item_conversions::scene_item_from_filter(id, *f))
         }
         Some(ElementCreationPreview::PenFilter(f))

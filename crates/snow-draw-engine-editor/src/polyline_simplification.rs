@@ -66,6 +66,9 @@ pub(crate) fn simplify_polyline(points: &[Point<f64>], epsilon: f64) -> Vec<Poin
 }
 
 pub(crate) fn simplify_pen_filter_geometry(filter: &mut PenFilterData) {
+    if !filter.segment_modes.is_empty() {
+        return;
+    }
     let global_points = filter.global_points();
     let epsilon = (filter.stroke_width.max(0.0) * 0.04).clamp(0.75, 2.0);
     let retained = retained_indices(&global_points, epsilon);

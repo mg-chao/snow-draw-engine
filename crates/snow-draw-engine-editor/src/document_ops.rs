@@ -73,15 +73,7 @@ pub(crate) fn append_selection_element_update(
         return Ok(());
     }
     if let Ok(filter) = document.pen_filter(preview.id) {
-        let mut updated = filter.clone();
-        // Selection proxies represent the painted outer contour. Convert back
-        // to the raw centerline rectangle before persisting the filter.
-        updated.width = (preview.rect.width - filter.stroke_width.max(0.0)).max(0.0);
-        updated.height = (preview.rect.height - filter.stroke_width.max(0.0)).max(0.0);
-        updated.x = preview.rect.center.x - updated.width / 2.0;
-        updated.y = preview.rect.center.y - updated.height / 2.0;
-        updated.rotation = preview.rect.rotation;
-        updated.opacity = preview.rect.opacity;
+        let mut updated = filter.with_selection_rect(preview.rect);
         let geometry_changed = updated.x != filter.x
             || updated.y != filter.y
             || updated.width != filter.width

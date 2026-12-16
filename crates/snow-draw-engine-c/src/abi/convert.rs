@@ -876,6 +876,8 @@ impl From<SnowShapeStyle> for ShapeStyle {
 impl From<SnowFilterStyle> for FilterStyle {
     fn from(value: SnowFilterStyle) -> Self {
         Self {
+            solid_fill: value.solid_fill != 0,
+            solid_fill_color: value.solid_fill_color.into(),
             filter_type: match value.filter_type {
                 SnowFilterType::Mosaic => CanvasFilterType::Mosaic,
                 SnowFilterType::GaussianBlur => CanvasFilterType::GaussianBlur,
@@ -896,6 +898,8 @@ impl From<SnowFilterStyle> for FilterStyle {
 impl From<FilterStyle> for SnowFilterStyle {
     fn from(value: FilterStyle) -> Self {
         Self {
+            solid_fill: u32::from(value.solid_fill),
+            solid_fill_color: value.solid_fill_color.into(),
             filter_type: match value.filter_type {
                 CanvasFilterType::Mosaic => SnowFilterType::Mosaic,
                 CanvasFilterType::GaussianBlur => SnowFilterType::GaussianBlur,

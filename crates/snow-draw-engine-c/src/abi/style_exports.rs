@@ -781,6 +781,7 @@ mod filter_creation_style_tests {
             strength: 0.3,
             opacity: 0.6,
             stroke_width: 20.0,
+            ..Default::default()
         };
         let sentinel = std::ptr::dangling_mut::<SnowChangedViewportListImpl>();
         let mut changed = sentinel;

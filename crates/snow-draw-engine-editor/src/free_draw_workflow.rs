@@ -751,6 +751,7 @@ impl Editor {
         let press = view_to_canvas(event.position, &self.camera(), self.surface_size());
         self.set_hovered_element(None);
         self.state.interaction = InteractionState::CreatingFreeDraw(CreateFreeDrawState {
+            mosaic: false,
             pointer_id: event.pointer_id,
             builder,
             continuation: Some(FreeDrawContinuation {
@@ -783,15 +784,40 @@ impl Editor {
 }
 
 impl Editor {
+    pub(crate) fn update_solid_pen_width(&mut self, width: f64) {
+        if let InteractionState::CreatingFreeDraw(state) = &mut self.state.interaction
+            && state.mosaic
+            && state.builder.style.stroke_width != width
+        {
+            // Keep the sampled path intact and publish the new width even before the next move.
+            state.builder.style.stroke_width = width;
+            if let Some(preview) = &mut state.builder.preview {
+                Arc::make_mut(preview).stroke_width = width;
+            }
+            self.bump_scene_state_revision();
+        }
+    }
+
     pub(crate) fn begin_free_draw_creation(
         &mut self,
         event: PointerEvent,
         start_canvas_position: Point<f64>,
     ) {
-        let style = self.state.default_free_draw_style;
+        let mosaic = self.active_tool() == ActiveTool::PenFilter;
+        let mut style = self.state.default_free_draw_style;
+        if mosaic {
+            style.brush_mode = BrushMode::Regular;
+            style.stroke = self.state.default_pen_filter.solid_fill_color;
+            style.stroke_width = self.state.default_pen_filter.stroke_width;
+            style.stroke_style = snow_draw_engine_core::arrow::StrokeStyle::Solid;
+            style.fill = Default::default();
+            style.fill_style = snow_draw_engine_document::FillStyle::Solid;
+            style.opacity = self.state.default_pen_filter.opacity;
+        }
         self.set_hovered_element(None);
         self.state.interaction = InteractionState::CreatingFreeDraw(CreateFreeDrawState {
             pointer_id: event.pointer_id,
+            mosaic,
             continuation: None,
             builder: StreamingFreeDrawBuilder::new(
                 start_canvas_position,
@@ -909,12 +935,20 @@ impl Editor {
         self.cancel_interaction();
         self.bump_scene_state_revision();
         if let Some((free_draw, _geometry)) = finalized {
-            let mut transaction = Transaction::new(if state.continuation.is_some() {
+            let mut transaction = Transaction::new(if state.mosaic {
+                "create pen filter"
+            } else if state.continuation.is_some() {
                 "continue free draw"
             } else {
                 "create free draw"
             });
-            if let Some(target) = &state.continuation {
+            if state.mosaic {
+                transaction.insert_pen_filter(
+                    document.peek_next_element_id(),
+                    ElementMeta::default(),
+                    PenFilterData::from_solid_stroke(free_draw),
+                );
+            } else if let Some(target) = &state.continuation {
                 transaction.update_free_draw(target.id, free_draw);
             } else {
                 transaction.insert_free_draw(
@@ -931,7 +965,7 @@ impl Editor {
         }
         Ok(InteractionOutput {
             consumed: true,
-            capture: PointerCaptureCommand::Release,
+            capture: self.release_capture_command(),
             cursor: CursorCommand::Set(CursorStyle::Crosshair),
         })
     }
@@ -950,7 +984,7 @@ impl Editor {
         self.bump_scene_state_revision();
         Ok(InteractionOutput {
             consumed: true,
-            capture: PointerCaptureCommand::Release,
+            capture: self.release_capture_command(),
             cursor: CursorCommand::Set(CursorStyle::Crosshair),
         })
     }

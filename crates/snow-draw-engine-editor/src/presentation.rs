@@ -3,8 +3,8 @@ use snow_draw_engine_core::{
     rectangle_intersects_viewport,
 };
 use snow_draw_engine_document::{
-    ArrowData, ArrowSuggestedBinding, CanvasFilterType, ElementId, MIN_TEXT_FONT_SIZE,
-    RectangleData, SerialNumberData, arrow_hit_test, arrow_segment_midpoints,
+    ArrowData, ArrowSuggestedBinding, ElementId, MIN_TEXT_FONT_SIZE, RectangleData,
+    SerialNumberData, arrow_hit_test, arrow_segment_midpoints,
 };
 use snow_draw_engine_model::DocumentModel;
 
@@ -121,9 +121,7 @@ impl Editor {
             }
         }
         let is_smart_erase = |preview: &ElementCreationPreview| match preview {
-            ElementCreationPreview::Filter(filter) => {
-                filter.filter_type == CanvasFilterType::SmartErase
-            }
+            ElementCreationPreview::Filter(filter) => filter.paint.is_smart_erase(),
             ElementCreationPreview::PenFilter(filter) => {
                 filter.filter_type == CanvasFilterType::SmartErase
             }
@@ -185,12 +183,9 @@ impl Editor {
         let selected_filter_rects = selection_elements
             .iter()
             .filter(|element| {
-                document.filter(element.id).is_ok_and(|filter| {
-                    !matches!(
-                        filter.filter_type,
-                        CanvasFilterType::RestoreBackground | CanvasFilterType::SmartErase
-                    )
-                })
+                document
+                    .filter(element.id)
+                    .is_ok_and(|filter| filter.paint.shows_outline())
             })
             .map(|element| element.rect)
             .collect();

@@ -577,6 +577,106 @@ pub enum CanvasFilterType {
     RestoreBackground = 7,
 }
 
+impl CanvasFilterType {
+    pub fn supports_strength(self) -> bool {
+        matches!(
+            self,
+            Self::Mosaic | Self::GaussianBlur | Self::Emboss | Self::Brightness
+        )
+    }
+}
+
+/// Paint is independent of the mask geometry. Flattening keeps the existing
+/// filter_type and strength fields for effect documents and history entries.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum MosaicPaint {
+    Effect {
+        filter_type: CanvasFilterType,
+        strength: f64,
+    },
+    Solid {
+        solid_fill_color: ColorRgba8,
+    },
+}
+
+impl Default for MosaicPaint {
+    fn default() -> Self {
+        Self::effect(CanvasFilterType::Mosaic, 0.5)
+    }
+}
+
+impl MosaicPaint {
+    pub fn effect(filter_type: CanvasFilterType, strength: f64) -> Self {
+        Self::Effect {
+            filter_type,
+            strength: FilterData::normalized_strength(strength),
+        }
+    }
+
+    pub fn solid(color: ColorRgba8) -> Self {
+        Self::Solid {
+            solid_fill_color: color,
+        }
+    }
+
+    pub fn effect_type(self) -> Option<CanvasFilterType> {
+        match self {
+            Self::Effect { filter_type, .. } => Some(filter_type),
+            Self::Solid { .. } => None,
+        }
+    }
+
+    pub(crate) fn validate(self, opacity: f64) -> Result<(), ErrorCode> {
+        if !(0.0..=1.0).contains(&opacity) {
+            return Err(ErrorCode::InvalidArgument);
+        }
+        match self {
+            Self::Effect {
+                filter_type: CanvasFilterType::RestoreBackground,
+                strength,
+            } if strength != 1.0 || opacity != 1.0 => Err(ErrorCode::InvalidArgument),
+            Self::Effect { strength, .. } if !(0.0..=1.0).contains(&strength) => {
+                Err(ErrorCode::InvalidArgument)
+            }
+            _ => Ok(()),
+        }
+    }
+
+    pub fn is_restore(self) -> bool {
+        self.effect_type() == Some(CanvasFilterType::RestoreBackground)
+    }
+
+    pub fn is_smart_erase(self) -> bool {
+        self.effect_type() == Some(CanvasFilterType::SmartErase)
+    }
+
+    pub fn shows_outline(self) -> bool {
+        self.effect_type().is_some() && !self.is_restore() && !self.is_smart_erase()
+    }
+
+    pub fn matches_region(self, other: Self) -> bool {
+        // Reversing 0.01 wheel steps can leave roundoff in a normalized strength.
+        const STRENGTH_TOLERANCE: f64 = 1e-12;
+        match (self, other) {
+            (
+                Self::Effect {
+                    filter_type,
+                    strength,
+                },
+                Self::Effect {
+                    filter_type: kind,
+                    strength: value,
+                },
+            ) => {
+                filter_type == kind
+                    && (!kind.supports_strength() || (strength - value).abs() <= STRENGTH_TOLERANCE)
+            }
+            _ => self == other,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct FilterData {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -585,8 +685,8 @@ pub struct FilterData {
     pub width: f64,
     pub height: f64,
     pub rotation: f64,
-    pub filter_type: CanvasFilterType,
-    pub strength: f64,
+    #[serde(flatten)]
+    pub paint: MosaicPaint,
     pub opacity: f64,
 }
 
@@ -598,8 +698,7 @@ impl Default for FilterData {
             width: 1.0,
             height: 1.0,
             rotation: 0.0,
-            filter_type: CanvasFilterType::Mosaic,
-            strength: 0.5,
+            paint: MosaicPaint::default(),
             opacity: 1.0,
         }
     }
@@ -667,8 +766,14 @@ pub struct PenFilterData {
     pub rotation: f64,
     /// Points normalized to the unrotated element bounds.
     pub points: Vec<[f64; 2]>,
-    pub filter_type: CanvasFilterType,
-    pub strength: f64,
+    /// Empty for the original polyline brush. A drawn curve keeps its
+    /// normalized vertices and segment modes through every paint change.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub segment_modes: Vec<snow_draw_engine_core::PathSegmentMode>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub closed: bool,
+    #[serde(flatten)]
+    pub paint: MosaicPaint,
     pub stroke_width: f64,
     pub opacity: f64,
 }
@@ -682,8 +787,9 @@ impl Default for PenFilterData {
             height: 1.0,
             rotation: 0.0,
             points: vec![[0.0, 0.0], [1.0, 1.0]],
-            filter_type: CanvasFilterType::Mosaic,
-            strength: 0.5,
+            segment_modes: Vec::new(),
+            closed: false,
+            paint: MosaicPaint::default(),
             stroke_width: 30.0,
             opacity: 1.0,
         }
@@ -691,6 +797,53 @@ impl Default for PenFilterData {
 }
 
 impl PenFilterData {
+    pub fn from_solid_stroke(stroke: FreeDrawData) -> Self {
+        Self {
+            x: stroke.x,
+            y: stroke.y,
+            width: stroke.width,
+            height: stroke.height,
+            rotation: stroke.rotation,
+            points: stroke.vertices,
+            segment_modes: stroke.segment_modes,
+            closed: stroke.closed,
+            paint: MosaicPaint::solid(stroke.stroke),
+            stroke_width: stroke.stroke_width,
+            opacity: stroke.opacity,
+        }
+    }
+
+    pub fn path_commands(&self) -> Vec<snow_draw_engine_core::PathCommand> {
+        use snow_draw_engine_core::PathCommand;
+        if self.segment_modes.is_empty() {
+            return self
+                .transformed_points()
+                .enumerate()
+                .map(|(index, p)| {
+                    let point = [p.x, p.y];
+                    if index == 0 {
+                        PathCommand::MoveTo { point }
+                    } else {
+                        PathCommand::LineTo { point }
+                    }
+                })
+                .collect();
+        }
+        snow_draw_engine_core::catmull_rom_path_commands(
+            &self.global_points(),
+            &self.segment_modes,
+            self.closed,
+        )
+    }
+
+    /// Only the polyline effect and interaction backends need sampled curves.
+    pub fn coverage_points(&self) -> Vec<Point<f64>> {
+        if self.segment_modes.is_empty() {
+            return self.global_points();
+        }
+        snow_draw_engine_core::flatten_centerline(&self.path_commands())
+    }
+
     pub fn from_global_points(
         points: &[Point<f64>],
         filter_type: CanvasFilterType,
@@ -746,8 +899,9 @@ impl PenFilterData {
                     ]
                 })
                 .collect(),
-            filter_type,
-            strength: FilterData::normalized_strength(strength),
+            segment_modes: Vec::new(),
+            closed: false,
+            paint: MosaicPaint::effect(filter_type, strength),
             stroke_width,
             opacity,
         };
@@ -760,23 +914,18 @@ impl PenFilterData {
         Point::new(self.x + self.width / 2.0, self.y + self.height / 2.0)
     }
 
+    fn transformed_points(&self) -> impl Iterator<Item = Point<f64>> + '_ {
+        self.points.iter().map(crate::free_draw::stroke_transform(
+            self.x,
+            self.y,
+            self.width,
+            self.height,
+            self.rotation,
+        ))
+    }
+
     pub fn global_points(&self) -> Vec<Point<f64>> {
-        let center = self.center();
-        let cosine = self.rotation.cos();
-        let sine = self.rotation.sin();
-        self.points
-            .iter()
-            .map(|point| {
-                let x = self.x + point[0] * self.width;
-                let y = self.y + point[1] * self.height;
-                let dx = x - center.x;
-                let dy = y - center.y;
-                Point::new(
-                    center.x + dx * cosine - dy * sine,
-                    center.y + dx * sine + dy * cosine,
-                )
-            })
-            .collect()
+        self.transformed_points().collect()
     }
 }
 
@@ -1262,28 +1411,31 @@ impl PartialEq for Document {
 }
 
 impl ElementData {
+    pub fn mosaic_paint(&self) -> Option<MosaicPaint> {
+        match self {
+            Self::Filter(f) => Some(f.paint),
+            Self::PenFilter(f) => Some(f.paint),
+            _ => None,
+        }
+    }
+
     /// Original-background restoration coverage cannot be selected or edited.
     pub fn is_background_restore(&self) -> bool {
-        match self {
-            Self::Filter(f) => f.filter_type == CanvasFilterType::RestoreBackground,
-            Self::PenFilter(f) => f.filter_type == CanvasFilterType::RestoreBackground,
-            _ => false,
-        }
+        self.mosaic_paint().is_some_and(MosaicPaint::is_restore)
     }
 
     pub fn is_smart_erase(&self) -> bool {
-        match self {
-            Self::Filter(f) => f.filter_type == CanvasFilterType::SmartErase,
-            Self::PenFilter(f) => f.filter_type == CanvasFilterType::SmartErase,
-            _ => false,
-        }
+        self.mosaic_paint().is_some_and(MosaicPaint::is_smart_erase)
     }
 
     pub fn normalize_smart_erase(&mut self) {
-        match self {
-            Self::Filter(f) if f.filter_type == CanvasFilterType::SmartErase => f.strength = 0.5,
-            Self::PenFilter(f) if f.filter_type == CanvasFilterType::SmartErase => f.strength = 0.5,
-            _ => {}
+        let paint = match self {
+            Self::Filter(f) => &mut f.paint,
+            Self::PenFilter(f) => &mut f.paint,
+            _ => return,
+        };
+        if paint.is_smart_erase() {
+            *paint = MosaicPaint::effect(CanvasFilterType::SmartErase, 0.5);
         }
     }
 }
@@ -3121,7 +3273,7 @@ mod annotation_sync_tests {
         insert.insert_filter(filter_id, ElementMeta::default(), FilterData::default());
         document.apply(&insert).unwrap();
         let mut filter = *document.filter(filter_id).unwrap();
-        filter.filter_type = CanvasFilterType::SmartErase;
+        filter.paint = MosaicPaint::effect(CanvasFilterType::SmartErase, 0.5);
         let mut convert = Transaction::new("smart erase conversion");
         convert.update_filter(filter_id, filter);
         assert!(document.local_synchronization_plan(&convert).is_none());
@@ -3503,6 +3655,31 @@ mod tests {
             document
                 .serial_number_ids_with_text(missing_text_id)
                 .is_empty()
+        );
+    }
+
+    #[test]
+    fn filter_paint_rejects_ambiguous_data_and_invalid_coverage() {
+        let mut json = serde_json::to_value(FilterData::default()).unwrap();
+        json["solid_fill_color"] = serde_json::to_value(ColorRgba8::default()).unwrap();
+        assert!(serde_json::from_value::<FilterData>(json).is_err());
+        let paint = MosaicPaint::Effect {
+            filter_type: CanvasFilterType::GaussianBlur,
+            strength: 1.2,
+        };
+        assert!(
+            crate::validate_filter(&FilterData {
+                paint,
+                ..Default::default()
+            })
+            .is_err()
+        );
+        assert!(
+            crate::validate_pen_filter(&PenFilterData {
+                paint,
+                ..Default::default()
+            })
+            .is_err()
         );
     }
 

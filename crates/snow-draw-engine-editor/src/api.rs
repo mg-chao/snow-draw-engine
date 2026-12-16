@@ -192,17 +192,65 @@ pub enum StyleToolbarSource {
     SelectedBracket,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// Toolbar and creation settings retain both inactive preferences. Only the
+/// effective paint is written to a document element.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct FilterStyle {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub solid_fill: bool,
+    #[serde(
+        default = "default_solid_color",
+        skip_serializing_if = "is_default_solid_color"
+    )]
+    pub solid_fill_color: ColorRgba8,
     pub filter_type: snow_draw_engine_document::CanvasFilterType,
     pub strength: f64,
     pub opacity: f64,
+    #[serde(default = "crate::session::default_rectangle_filter_stroke_width")]
     pub stroke_width: f64,
+}
+
+fn default_solid_color() -> ColorRgba8 {
+    ColorRgba8 {
+        r: 0,
+        g: 0,
+        b: 0,
+        a: 255,
+    }
+}
+
+fn is_default_solid_color(color: &ColorRgba8) -> bool {
+    *color == default_solid_color()
+}
+
+impl FilterStyle {
+    pub fn paint(self) -> snow_draw_engine_document::MosaicPaint {
+        use snow_draw_engine_document::MosaicPaint;
+        if self.solid_fill {
+            MosaicPaint::solid(self.solid_fill_color)
+        } else {
+            MosaicPaint::effect(self.filter_type, self.strength)
+        }
+    }
+
+    pub(crate) fn normalized(mut self) -> Self {
+        if self.solid_fill {
+            self.filter_type = CanvasFilterType::Mosaic;
+        }
+        self.strength = if self.filter_type == CanvasFilterType::SmartErase {
+            0.5
+        } else {
+            FilterData::normalized_strength(self.strength)
+        };
+        self
+    }
 }
 
 impl Default for FilterStyle {
     fn default() -> Self {
         Self {
+            solid_fill: false,
+            solid_fill_color: default_solid_color(),
             filter_type: Default::default(),
             strength: 0.5,
             opacity: 1.0,
@@ -228,10 +276,14 @@ pub const FILTER_STYLE_PROPERTY_TYPE: u32 = 1 << 0;
 pub const FILTER_STYLE_PROPERTY_STRENGTH: u32 = 1 << 1;
 pub const FILTER_STYLE_PROPERTY_OPACITY: u32 = 1 << 2;
 pub const FILTER_STYLE_PROPERTY_STROKE_WIDTH: u32 = 1 << 3;
+pub const FILTER_STYLE_PROPERTY_COLOR: u32 = 1 << 4;
+pub const FILTER_STYLE_MIXED_CONTAINS_SOLID_FILL: u32 = 1 << 29;
 pub const FILTER_STYLE_PROPERTY_ALL: u32 = FILTER_STYLE_PROPERTY_TYPE
     | FILTER_STYLE_PROPERTY_STRENGTH
     | FILTER_STYLE_PROPERTY_OPACITY
-    | FILTER_STYLE_PROPERTY_STROKE_WIDTH;
+    | FILTER_STYLE_PROPERTY_STROKE_WIDTH
+    | FILTER_STYLE_PROPERTY_COLOR;
+pub const FILTER_STYLE_MIXED_CONTAINS_SMART_ERASE: u32 = 1 << 31;
 pub const FILTER_STYLE_MIXED_CONTAINS_BOTH_FILTERS: u32 = 1 << 30;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

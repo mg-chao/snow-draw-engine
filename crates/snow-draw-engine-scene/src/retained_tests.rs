@@ -359,7 +359,7 @@ fn retained_order_and_effect_runs_match_full_uncropped_composition() {
                 center: Point::new(10.0, 10.0),
                 width: 50.0,
                 height: 50.0,
-                filter_type: kind,
+                paint: snow_draw_engine_document::MosaicPaint::effect(kind, 0.5),
                 ..Default::default()
             },
         );

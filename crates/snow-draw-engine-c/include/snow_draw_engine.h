@@ -158,11 +158,20 @@ typedef struct SnowBrushEraserStyle {
 
 #define SNOW_BRUSH_ERASER_STYLE_PROPERTY_STROKE_WIDTH (1u << 0)
 
+typedef struct SnowColorRgba8 {
+    uint8_t r;
+    uint8_t g;
+    uint8_t b;
+    uint8_t a;
+} SnowColorRgba8;
+
 typedef struct SnowFilterStyle {
     SnowFilterType filter_type;
     double strength;
     double opacity;
     double stroke_width;
+    uint32_t solid_fill;
+    SnowColorRgba8 solid_fill_color;
 } SnowFilterStyle;
 
 #define SNOW_TEXT_STYLE_MIXED_COLOR (1u << 0)
@@ -451,13 +460,6 @@ typedef enum SnowSnapGuideAxis {
     SNOW_SNAP_GUIDE_HORIZONTAL = 0,
     SNOW_SNAP_GUIDE_VERTICAL = 1
 } SnowSnapGuideAxis;
-
-typedef struct SnowColorRgba8 {
-    uint8_t r;
-    uint8_t g;
-    uint8_t b;
-    uint8_t a;
-} SnowColorRgba8;
 
 typedef struct SnowCornerRadii {
     double top_left;

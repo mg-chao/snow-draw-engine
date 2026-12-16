@@ -251,7 +251,11 @@ impl DocumentSceneCache {
                 })
             }
             ElementData::PenFilter(filter) if state.opacity > 0.0 => Some(CachedSceneEntry {
-                item: scene_item_from_pen_filter(id, filter.clone()),
+                item: scene_item_from_pen_filter(
+                    id,
+                    filter,
+                    self.document_revision.0.wrapping_add(1).max(1),
+                ),
                 bounds: model
                     .element_bounds(id)
                     .unwrap_or_else(|_| pen_filter_bounds(filter)),

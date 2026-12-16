@@ -3,8 +3,8 @@ use std::collections::{HashMap, HashSet};
 use snow_draw_engine_core::{DrawRect, ErrorCode, Point};
 
 use crate::{
-    AutoFilterRegionRecord, CanvasFilterType, Document, DocumentDelta, ElementData, ElementId,
-    FilterData, Operation, Transaction,
+    AutoFilterRegionRecord, Document, DocumentDelta, ElementData, ElementId, FilterData, Operation,
+    Transaction,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -143,10 +143,7 @@ impl ImageStripEdit {
         let surviving = seam - self.offset.min(0.0);
         // Keep wholly cropped annotations with their Auto Filter bindings. A restoration
         // mask must collapse at the seam: translating it would reveal unrelated source pixels.
-        let (start, end) = if low >= seam
-            && high <= surviving
-            && filter.filter_type != CanvasFilterType::RestoreBackground
-        {
+        let (start, end) = if low >= seam && high <= surviving && !filter.paint.is_restore() {
             (low + self.offset, high + self.offset)
         } else {
             (low.min(seam), (high + self.offset).max(seam))
@@ -380,7 +377,7 @@ impl Document {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{ElementMeta, PenFilterData};
+    use crate::{CanvasFilterType, ElementMeta, PenFilterData};
 
     #[test]
     fn host_strip_clips_rectangular_masks_to_the_surviving_source() {
@@ -402,8 +399,8 @@ mod tests {
                     center: Point::new((low + high) / 2.0, (low + high) / 2.0),
                     width: high - low,
                     height: high - low,
-                    filter_type: CanvasFilterType::RestoreBackground,
-                    strength: 1.0,
+                    paint: crate::MosaicPaint::effect(CanvasFilterType::RestoreBackground, 1.0),
+
                     ..Default::default()
                 };
                 let next = crop.remap_filter(&filter).unwrap();

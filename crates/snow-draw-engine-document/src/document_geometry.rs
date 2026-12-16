@@ -1289,9 +1289,8 @@ pub fn filter_hit_test(filter: &FilterData, point: Point<f64>, hit_tolerance: f6
 }
 
 pub fn validate_filter(filter: &FilterData) -> Result<(), ErrorCode> {
-    if filter.filter_type == crate::CanvasFilterType::RestoreBackground
-        && (filter.opacity != 1.0 || filter.strength != 1.0 || filter.auto_region_id.is_some())
-    {
+    filter.paint.validate(filter.opacity)?;
+    if filter.paint.is_restore() && filter.auto_region_id.is_some() {
         return Err(ErrorCode::InvalidArgument);
     }
     let scalar_fields = [
@@ -1300,12 +1299,10 @@ pub fn validate_filter(filter: &FilterData) -> Result<(), ErrorCode> {
         filter.width,
         filter.height,
         filter.rotation,
-        filter.opacity,
     ];
     if scalar_fields.iter().any(|value| !value.is_finite())
         || filter.width < 0.0
         || filter.height < 0.0
-        || !(0.0..=1.0).contains(&filter.opacity)
     {
         return Err(ErrorCode::InvalidArgument);
     }
@@ -1313,22 +1310,103 @@ pub fn validate_filter(filter: &FilterData) -> Result<(), ErrorCode> {
 }
 
 pub fn pen_filter_bounds(filter: &PenFilterData) -> DrawRect {
+    if !filter.segment_modes.is_empty() {
+        return crate::free_draw::path_control_bounds(
+            filter.path_commands(),
+            filter.stroke_width * 0.5,
+        );
+    }
     rect_bounds(&pen_filter_rect_proxy(filter))
+}
+
+impl PenFilterData {
+    // Coordinates relative to the vertex box center, before rotation. A curved
+    // segment can overshoot its vertices by different amounts on opposite sides.
+    fn local_centerline_bounds(&self, vertices: &mut Vec<Point<f64>>) -> DrawRect {
+        vertices.clear();
+        vertices.extend(
+            self.points
+                .iter()
+                .map(|p| Point::new((p[0] - 0.5) * self.width, (p[1] - 0.5) * self.height)),
+        );
+        snow_draw_engine_core::catmull_rom_bounds(vertices, &self.segment_modes, self.closed)
+            .unwrap_or_default()
+    }
+
+    /// Center in canvas coordinates, dimensions along the filter's rotated axes.
+    pub fn centerline_frame(&self) -> (Point<f64>, f64, f64) {
+        if self.segment_modes.is_empty() {
+            return (self.center(), self.width, self.height);
+        }
+        let bounds = self.local_centerline_bounds(&mut Vec::new());
+        let offset = rotated_offset(bounds.center(), self.rotation);
+        let center = self.center();
+        (
+            Point::new(center.x + offset.x, center.y + offset.y),
+            bounds.width(),
+            bounds.height(),
+        )
+    }
+
+    /// Invert the outer selection frame for both live transforms and commits.
+    pub fn with_selection_rect(&self, rect: RectangleData) -> Self {
+        let mut next = self.clone();
+        let width = (rect.width - self.stroke_width).max(0.0);
+        let height = (rect.height - self.stroke_width).max(0.0);
+        let offset = if self.segment_modes.is_empty() {
+            next.width = width;
+            next.height = height;
+            Point::default()
+        } else {
+            let mut vertices = Vec::with_capacity(self.points.len());
+            let mut bounds = self.local_centerline_bounds(&mut vertices);
+            // Centripetal tangents depend on aspect ratio. Refit after a
+            // nonuniform scale until the actual curve matches the requested frame.
+            for _ in 0..24 {
+                let resize_x = bounds.width() > 0.0 && (bounds.width() - width).abs() > 1e-8;
+                let resize_y = bounds.height() > 0.0 && (bounds.height() - height).abs() > 1e-8;
+                if !resize_x && !resize_y {
+                    break;
+                }
+                if resize_x {
+                    next.width *= width / bounds.width();
+                }
+                if resize_y {
+                    next.height *= height / bounds.height();
+                }
+                bounds = next.local_centerline_bounds(&mut vertices);
+            }
+            rotated_offset(bounds.center(), rect.rotation)
+        };
+        // Applying the current selection frame must leave the stored geometry exact.
+        let center = next.center();
+        next.x += rect.center.x - (center.x + offset.x);
+        next.y += rect.center.y - (center.y + offset.y);
+        next.rotation = rect.rotation;
+        next.opacity = rect.opacity;
+        next
+    }
+}
+
+fn rotated_offset(p: Point<f64>, rotation: f64) -> Point<f64> {
+    let (sin, cos) = rotation.sin_cos();
+    Point::new(p.x * cos - p.y * sin, p.x * sin + p.y * cos)
 }
 
 /// Returns the rectangle used to represent a pen filter in selection and
 /// interaction geometry. Unlike the persisted filter rectangle, this proxy is
 /// the boundary of the painted outer contour, including the stroke width.
 pub fn pen_filter_rect_proxy(filter: &PenFilterData) -> RectangleData {
+    let (center, width, height) = filter.centerline_frame();
     RectangleData {
         text_element_id: None,
         stroke_rendering_seed: 0,
         stroke_rendering_style: Default::default(),
         rectangle_kind: crate::RectangleElementKind::Rectangle,
         highlight_shape: crate::HighlightShape::Rectangle,
-        center: filter.center(),
-        width: filter.width + filter.stroke_width.max(0.0),
-        height: filter.height + filter.stroke_width.max(0.0),
+        center,
+        width: width + filter.stroke_width.max(0.0),
+        height: height + filter.stroke_width.max(0.0),
         rotation: filter.rotation,
         fill: ColorRgba8::default(),
         fill_style: FillStyle::Solid,
@@ -1341,6 +1419,12 @@ pub fn pen_filter_rect_proxy(filter: &PenFilterData) -> RectangleData {
 }
 
 pub fn pen_filter_hit_test(filter: &PenFilterData, point: Point<f64>, hit_tolerance: f64) -> bool {
+    let threshold = filter.stroke_width / 2.0 + hit_tolerance.max(0.0);
+    if !filter.segment_modes.is_empty() {
+        return filter.coverage_points().windows(2).any(|pair| {
+            crate::free_draw::distance_to_segment(point, pair[0], pair[1]) <= threshold
+        });
+    }
     let center = filter.center();
     let cosine = (-filter.rotation).cos();
     let sine = (-filter.rotation).sin();
@@ -1350,7 +1434,6 @@ pub fn pen_filter_hit_test(filter: &PenFilterData, point: Point<f64>, hit_tolera
         center.x + dx * cosine - dy * sine,
         center.y + dx * sine + dy * cosine,
     );
-    let threshold = filter.stroke_width / 2.0 + hit_tolerance.max(0.0);
     filter.points.windows(2).any(|segment| {
         let start = Point::new(
             filter.x + segment[0][0] * filter.width,
@@ -1360,53 +1443,39 @@ pub fn pen_filter_hit_test(filter: &PenFilterData, point: Point<f64>, hit_tolera
             filter.x + segment[1][0] * filter.width,
             filter.y + segment[1][1] * filter.height,
         );
-        let vx = end.x - start.x;
-        let vy = end.y - start.y;
-        let length_squared = vx * vx + vy * vy;
-        let t = if length_squared > 0.0 {
-            (((local.x - start.x) * vx + (local.y - start.y) * vy) / length_squared).clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
-        let nearest_x = start.x + vx * t;
-        let nearest_y = start.y + vy * t;
-        (local.x - nearest_x).hypot(local.y - nearest_y) <= threshold
+        crate::free_draw::distance_to_segment(local, start, end) <= threshold
     })
 }
 
 pub fn validate_pen_filter(filter: &PenFilterData) -> Result<(), ErrorCode> {
-    if filter.filter_type == crate::CanvasFilterType::RestoreBackground
-        && (filter.opacity != 1.0 || filter.strength != 1.0)
-    {
-        return Err(ErrorCode::InvalidArgument);
-    }
+    filter.paint.validate(filter.opacity)?;
     let scalars = [
         filter.x,
         filter.y,
         filter.width,
         filter.height,
         filter.rotation,
-        filter.strength,
         filter.stroke_width,
-        filter.opacity,
     ];
     if scalars.into_iter().any(|value| !value.is_finite())
         || filter.width < 0.0
         || filter.height < 0.0
-        || !(0.0..=1.0).contains(&filter.strength)
+        || (filter.closed && filter.segment_modes.is_empty())
+        || (!filter.segment_modes.is_empty()
+            && filter.segment_modes.len()
+                != filter.points.len().saturating_sub(1) + usize::from(filter.closed))
         || !(1.0..=72.0).contains(&filter.stroke_width)
-        || !(0.0..=1.0).contains(&filter.opacity)
         || filter.points.is_empty()
-        || (filter.points.len() < 2
-            && filter.filter_type != crate::CanvasFilterType::RestoreBackground)
+        || (filter.points.len() < 2 && !filter.paint.is_restore())
         || filter.points.iter().any(|point| {
             point
                 .iter()
                 .any(|value| !value.is_finite() || !(0.0..=1.0).contains(value))
         })
-        || (filter.filter_type != crate::CanvasFilterType::RestoreBackground
-            && !filter.global_points().windows(2).any(|segment| {
-                (segment[1].x - segment[0].x).hypot(segment[1].y - segment[0].y) > 0.0
+        || (!filter.paint.is_restore()
+            && !filter.points.windows(2).any(|segment| {
+                (filter.width > 0.0 && segment[0][0] != segment[1][0])
+                    || (filter.height > 0.0 && segment[0][1] != segment[1][1])
             }))
     {
         return Err(ErrorCode::InvalidArgument);
@@ -2402,6 +2471,86 @@ mod tests {
         assert_eq!(updated.layout.ink(), InkBox::new(88.0, 60.0));
         // The center follows half the growth so the top edge holds still.
         assert_eq!(updated.center, Point::new(50.0, 80.0));
+    }
+
+    #[test]
+    fn closed_pen_filter_hits_follow_the_curve_for_both_paints() {
+        use snow_draw_engine_core::PathSegmentMode;
+        let mut mask = PenFilterData {
+            width: 120.0,
+            height: 120.0,
+            rotation: 0.31,
+            stroke_width: 3.0,
+            points: vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
+            segment_modes: vec![PathSegmentMode::Curve; 4],
+            closed: true,
+            ..Default::default()
+        };
+        let path = mask.coverage_points();
+        assert_eq!(path.first(), path.last());
+        // The midpoint of the closing curve bows outside the straight edge.
+        let point = Point::new(
+            60.0 - 75.0 * mask.rotation.cos(),
+            60.0 - 75.0 * mask.rotation.sin(),
+        );
+        let bounds = pen_filter_bounds(&mask);
+        let frame = pen_filter_rect_proxy(&mask);
+        assert_eq!(frame.center, mask.center());
+        assert!((frame.width - 153.0).abs() < 1e-9);
+        assert!((frame.height - 153.0).abs() < 1e-9);
+        assert_eq!(mask.with_selection_rect(frame), mask);
+        assert!(
+            point.x >= bounds.min_x
+                && point.x <= bounds.max_x
+                && point.y >= bounds.min_y
+                && point.y <= bounds.max_y
+        );
+        assert!(pen_filter_hit_test(&mask, point, 0.0));
+        mask.paint = crate::MosaicPaint::solid(ColorRgba8 {
+            a: 255,
+            ..Default::default()
+        });
+        assert_eq!(mask.coverage_points(), path);
+        assert!(pen_filter_hit_test(&mask, point, 0.0));
+        mask.segment_modes.pop();
+        assert!(validate_pen_filter(&mask).is_err());
+    }
+
+    #[test]
+    fn asymmetric_pen_filter_selection_tracks_rotation_and_nonuniform_resize() {
+        use snow_draw_engine_core::PathSegmentMode;
+        let filter = PenFilterData {
+            x: -50.0,
+            y: 42.0,
+            width: 140.0,
+            height: 90.0,
+            rotation: 0.73,
+            stroke_width: 6.0,
+            points: vec![[0.0, 0.0], [1.0, 0.1], [1.0, 1.0], [0.25, 0.8]],
+            segment_modes: vec![PathSegmentMode::Curve; 3],
+            ..Default::default()
+        };
+        let mut frame = pen_filter_rect_proxy(&filter);
+        assert_eq!(filter.with_selection_rect(frame), filter);
+        assert!(frame.width > filter.width + filter.stroke_width);
+        assert_ne!(frame.center, filter.center());
+        frame.center = Point::new(72.0, -53.0);
+        frame.rotation = -0.25;
+        frame.width = 251.0;
+        frame.height = 63.0;
+        let resized = filter.with_selection_rect(frame);
+        let actual = pen_filter_rect_proxy(&resized);
+        assert!((actual.width - frame.width).abs() < 1e-6);
+        assert!((actual.height - frame.height).abs() < 1e-6, "{actual:?}");
+        assert!((actual.center.x - frame.center.x).abs() < 1e-6);
+        assert!((actual.center.y - frame.center.y).abs() < 1e-6);
+        assert_eq!(actual.rotation, frame.rotation);
+        assert_eq!(resized.points, filter.points);
+        for point in resized.coverage_points() {
+            let p = canvas_to_rect_local(frame.center, frame.rotation, point);
+            assert!(2.0 * p.x.abs() + resized.stroke_width <= frame.width + 1e-6);
+            assert!(2.0 * p.y.abs() + resized.stroke_width <= frame.height + 1e-6);
+        }
     }
 
     #[test]

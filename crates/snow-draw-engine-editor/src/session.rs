@@ -55,10 +55,11 @@ pub struct PersistedEditorSession {
     free_draw: super::ShapeStyle,
     rectangle_highlight: super::ShapeStyle,
     pen_highlight: super::ShapeStyle,
-    filter: snow_draw_engine_document::FilterData,
-    #[serde(default = "default_rectangle_filter_stroke_width")]
-    rectangle_filter_stroke_width: f64,
-    pen_filter: snow_draw_engine_document::PenFilterData,
+    filter: FilterStyle,
+    // Up to session version 17 the rectangle width was stored separately.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    rectangle_filter_stroke_width: Option<f64>,
+    pen_filter: FilterStyle,
     #[serde(default)]
     brush_eraser: crate::BrushEraserStyle,
     text: snow_draw_engine_document::TextData,
@@ -357,8 +358,8 @@ impl EditorSession {
             rectangle_highlight: state.default_rectangle_highlight_style,
             pen_highlight: state.default_pen_highlight_style,
             filter: state.default_filter,
-            rectangle_filter_stroke_width: state.default_filter_stroke_width,
-            pen_filter: state.default_pen_filter.clone(),
+            rectangle_filter_stroke_width: None,
+            pen_filter: state.default_pen_filter,
             brush_eraser: state.default_brush_eraser,
             text: state.default_text.clone(),
             serial_number: state.default_serial_number.clone(),
@@ -369,8 +370,7 @@ impl EditorSession {
 
     pub fn from_persisted(persisted: PersistedEditorSession) -> Result<Self, ErrorCode> {
         snow_draw_engine_core::validate_config(&persisted.config)?;
-        snow_draw_engine_document::validate_filter(&persisted.filter)?;
-        snow_draw_engine_document::validate_pen_filter(&persisted.pen_filter)?;
+        validate_filter_defaults(persisted.filter, persisted.pen_filter)?;
         snow_draw_engine_document::validate_text(&persisted.text)?;
         snow_draw_engine_document::validate_serial_number(&persisted.serial_number)?;
         if persisted
@@ -404,21 +404,26 @@ impl EditorSession {
         state.default_free_draw_style = persisted.free_draw;
         state.default_rectangle_highlight_style = persisted.rectangle_highlight;
         state.default_pen_highlight_style = persisted.pen_highlight;
-        state.default_filter = persisted.filter;
-        state.default_filter_stroke_width = persisted.rectangle_filter_stroke_width;
-        state.default_pen_filter = persisted.pen_filter;
+        state.default_filter = FilterStyle {
+            stroke_width: persisted
+                .rectangle_filter_stroke_width
+                .unwrap_or(persisted.filter.stroke_width),
+            ..persisted.filter
+        }
+        .normalized();
+        state.default_pen_filter = FilterStyle {
+            strength: if state.default_filter.filter_type
+                == snow_draw_engine_document::CanvasFilterType::SmartErase
+            {
+                persisted.pen_filter.strength
+            } else {
+                state.default_filter.strength
+            },
+            solid_fill_color: state.default_filter.solid_fill_color,
+            ..persisted.pen_filter
+        }
+        .normalized();
         state.default_brush_eraser = persisted.brush_eraser;
-        state.default_pen_filter.strength = state.default_filter.strength;
-        if state.default_filter.filter_type
-            == snow_draw_engine_document::CanvasFilterType::SmartErase
-        {
-            state.default_filter.strength = 0.5;
-        }
-        if state.default_pen_filter.filter_type
-            == snow_draw_engine_document::CanvasFilterType::SmartErase
-        {
-            state.default_pen_filter.strength = 0.5;
-        }
         let bound = persisted.bound_styles.unwrap_or_else(|| {
             crate::BoundCreationStyles::from_standalone(
                 &TextStyle::from_text(&persisted.text),
@@ -1156,7 +1161,7 @@ impl EditorSession {
     }
 }
 
-const fn default_rectangle_filter_stroke_width() -> f64 {
+pub(crate) const fn default_rectangle_filter_stroke_width() -> f64 {
     2.0
 }
 
@@ -1314,11 +1319,21 @@ pub fn validate_editor_style_defaults(defaults: &EditorStyleDefaults) -> Result<
     ] {
         super::style::validate_line_style(style)?;
     }
-    for (filter, stroke_width_range) in [
-        (defaults.rectangle_filter, 0.0..=72.0),
-        (defaults.pen_filter, 1.0..=72.0),
-    ] {
-        if !filter.strength.is_finite()
+    validate_filter_defaults(defaults.rectangle_filter, defaults.pen_filter)?;
+    if !defaults.brush_eraser.stroke_width.is_finite()
+        || !(1.0..=72.0).contains(&defaults.brush_eraser.stroke_width)
+    {
+        return Err(ErrorCode::InvalidArgument);
+    }
+    super::style::validate_text_style(&defaults.text)?;
+    super::style::validate_serial_number_style(&defaults.serial_number)?;
+    Ok(())
+}
+
+fn validate_filter_defaults(rectangle: FilterStyle, pen: FilterStyle) -> Result<(), ErrorCode> {
+    for (filter, stroke_width_range) in [(rectangle, 0.0..=72.0), (pen, 1.0..=72.0)] {
+        if filter.filter_type == snow_draw_engine_document::CanvasFilterType::RestoreBackground
+            || !filter.strength.is_finite()
             || !(0.0..=1.0).contains(&filter.strength)
             || !filter.opacity.is_finite()
             || !(0.0..=1.0).contains(&filter.opacity)
@@ -1328,17 +1343,6 @@ pub fn validate_editor_style_defaults(defaults: &EditorStyleDefaults) -> Result<
             return Err(ErrorCode::InvalidArgument);
         }
     }
-    if !defaults.brush_eraser.stroke_width.is_finite()
-        || !(1.0..=72.0).contains(&defaults.brush_eraser.stroke_width)
-        || defaults.rectangle_filter.filter_type
-            == snow_draw_engine_document::CanvasFilterType::RestoreBackground
-        || defaults.pen_filter.filter_type
-            == snow_draw_engine_document::CanvasFilterType::RestoreBackground
-    {
-        return Err(ErrorCode::InvalidArgument);
-    }
-    super::style::validate_text_style(&defaults.text)?;
-    super::style::validate_serial_number_style(&defaults.serial_number)?;
     Ok(())
 }
 
@@ -1377,10 +1381,6 @@ fn validate_persisted_editor_styles(persisted: &PersistedEditorSession) -> Resul
 
     if !persisted.brush_eraser.stroke_width.is_finite()
         || !(1.0..=72.0).contains(&persisted.brush_eraser.stroke_width)
-        || persisted.filter.filter_type
-            == snow_draw_engine_document::CanvasFilterType::RestoreBackground
-        || persisted.pen_filter.filter_type
-            == snow_draw_engine_document::CanvasFilterType::RestoreBackground
         || !finite_non_negative(persisted.rectangle.stroke_width)
         || !valid_corner_radii(persisted.rectangle.corner_radii)
         || !valid_corner_radii(persisted.spotlight_corner_radii)
@@ -1389,7 +1389,9 @@ fn validate_persisted_editor_styles(persisted: &PersistedEditorSession) -> Resul
         || !valid_shape(persisted.free_draw)
         || !valid_shape(persisted.rectangle_highlight)
         || !valid_shape(persisted.pen_highlight)
-        || !finite_non_negative(persisted.rectangle_filter_stroke_width)
+        || persisted
+            .rectangle_filter_stroke_width
+            .is_some_and(|width| !(0.0..=72.0).contains(&width))
     {
         return Err(ErrorCode::InvalidArgument);
     }

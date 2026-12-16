@@ -16,9 +16,9 @@ pub use snow_draw_engine_core::*;
 pub use snow_draw_engine_display::*;
 pub use snow_draw_engine_document::{
     AngleAnnotation, AngleType, AngleUnit, CanvasFilterType, CanvasOrientation, DistanceAnnotation,
-    DistanceUnit, ElementId, FillStyle, HighlightShape, InkBox, SerialNumberType, SpotlightConfig,
-    SymbolType, TextData, TextHorizontalAlign, TextLayoutSize, TextVerticalAlign, WatermarkConfig,
-    WatermarkTemplateApplicationTime, normalize_font_family,
+    DistanceUnit, ElementId, FillStyle, HighlightShape, InkBox, MosaicPaint, SerialNumberType,
+    SpotlightConfig, SymbolType, TextData, TextHorizontalAlign, TextLayoutSize, TextVerticalAlign,
+    WatermarkConfig, WatermarkTemplateApplicationTime, normalize_font_family,
 };
 pub use snow_draw_engine_editor::{
     ANGLE_STYLE_MIXED_DECIMAL_PLACES, ANGLE_STYLE_MIXED_STROKE, ANGLE_STYLE_MIXED_STROKE_WIDTH,
@@ -37,8 +37,8 @@ pub use snow_draw_engine_editor::{
     DISTANCE_STYLE_PROPERTY_STROKE, DISTANCE_STYLE_PROPERTY_STROKE_WIDTH,
     DISTANCE_STYLE_PROPERTY_UNIT, DistanceStyle, DocumentSyncSnapshot, EditorCommand,
     EditorSession, EditorSessionSnapshot, EditorStyleDefaults, EditorUpdate, EditorViewState,
-    EditorViewportState, FILTER_STYLE_PROPERTY_ALL, FilterStyle, HistoryState,
-    MAGNIFIER_STYLE_PROPERTY_ALL, MAGNIFIER_STYLE_PROPERTY_ARROW_RATIO,
+    EditorViewportState, FILTER_STYLE_PROPERTY_ALL, FILTER_STYLE_PROPERTY_COLOR, FilterStyle,
+    HistoryState, MAGNIFIER_STYLE_PROPERTY_ALL, MAGNIFIER_STYLE_PROPERTY_ARROW_RATIO,
     MAGNIFIER_STYLE_PROPERTY_CONNECTION_TYPE, MAGNIFIER_STYLE_PROPERTY_CORNER_RADII,
     MAGNIFIER_STYLE_PROPERTY_SHARP_MAGNIFICATION, MAGNIFIER_STYLE_PROPERTY_SOURCE_OUTLINE,
     MagnifierStyle, RectangleShapeStyle, SelectionBounds, SelectionRectState, SerialNumberStyle,

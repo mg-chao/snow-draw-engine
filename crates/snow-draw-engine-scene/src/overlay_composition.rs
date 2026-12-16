@@ -1,5 +1,5 @@
 use super::*;
-use snow_draw_engine_document::{CanvasFilterType, filter_rect_proxy};
+use snow_draw_engine_document::filter_rect_proxy;
 
 const RECTANGLE_FILTER_OUTLINE_WIDTH_PX: f64 = 1.0;
 // Ant Design neutral gray (#8c8c8c).
@@ -19,12 +19,7 @@ pub(crate) fn compose_overlay_items(
     let zoom = frame_view.camera.zoom;
 
     let draft_filter = match &presentation.creation_preview {
-        Some(ElementCreationPreview::Filter(filter))
-            if !matches!(
-                filter.filter_type,
-                CanvasFilterType::RestoreBackground | CanvasFilterType::SmartErase
-            ) =>
-        {
+        Some(ElementCreationPreview::Filter(filter)) if filter.paint.shows_outline() => {
             Some(filter_rect_proxy(filter))
         }
         _ => None,
@@ -116,7 +111,7 @@ pub(crate) fn compose_overlay_items(
     }
 
     if let Some(pen_filter) = presentation.hovered_pen_filter.as_ref()
-        && pen_filter.global_points().len() >= 2
+        && pen_filter.points.len() >= 2
     {
         items.push(OverlayDisplayItem::PenFilterContour(hover_pen_filter_item(
             pen_filter,
@@ -724,7 +719,10 @@ mod tests {
         }
 
         presentation.creation_preview = Some(ElementCreationPreview::Filter(FilterData {
-            filter_type: CanvasFilterType::RestoreBackground,
+            paint: snow_draw_engine_document::MosaicPaint::effect(
+                snow_draw_engine_document::CanvasFilterType::RestoreBackground,
+                1.0,
+            ),
             ..filter
         }));
         assert!(
@@ -1114,8 +1112,10 @@ mod tests {
             height: 50.0,
             rotation: 0.0,
             points: vec![[0.0, 0.0], [0.4, 0.8], [1.0, 0.25]],
-            filter_type: snow_draw_engine_document::CanvasFilterType::Mosaic,
-            strength: 0.5,
+            paint: Default::default(),
+            segment_modes: Vec::new(),
+            closed: false,
+
             stroke_width: 30.0,
             opacity: 1.0,
         };

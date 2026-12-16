@@ -2,6 +2,7 @@
 //! winding fill provides union coverage, including translucent crossings, without path unions.
 use serde::{Deserialize, Serialize};
 
+use crate::path::{command_end, evaluate_segment, flatten_interval};
 use crate::{PathCommand, PathGeometry, Point, arrow::StrokeStyle};
 
 pub const PRESSURE_SEGMENTS_PER_CHUNK: usize = 4;
@@ -348,43 +349,6 @@ fn capsule_hit(
     (point.x - a.x - dx * t).hypot(point.y - a.y - dy * t) <= ra + (rb - ra) * t + tolerance
 }
 
-fn command_end(command: PathCommand) -> Point<f64> {
-    let point = match command {
-        PathCommand::MoveTo { point } | PathCommand::LineTo { point } => point,
-        PathCommand::QuadTo { end, .. } | PathCommand::CubicTo { end, .. } => end,
-    };
-    Point::new(point[0], point[1])
-}
-
-fn evaluate_segment(start: Point<f64>, command: PathCommand, t: f64) -> Point<f64> {
-    let end = command_end(command);
-    let mt = 1.0 - t;
-    match command {
-        PathCommand::CubicTo {
-            control_1: a,
-            control_2: b,
-            ..
-        } => Point::new(
-            mt.powi(3) * start.x
-                + 3.0 * mt * mt * t * a[0]
-                + 3.0 * mt * t * t * b[0]
-                + t.powi(3) * end.x,
-            mt.powi(3) * start.y
-                + 3.0 * mt * mt * t * a[1]
-                + 3.0 * mt * t * t * b[1]
-                + t.powi(3) * end.y,
-        ),
-        PathCommand::QuadTo { control: c, .. } => Point::new(
-            mt * mt * start.x + 2.0 * mt * t * c[0] + t * t * end.x,
-            mt * mt * start.y + 2.0 * mt * t * c[1] + t * t * end.y,
-        ),
-        _ => Point::new(
-            start.x + (end.x - start.x) * t,
-            start.y + (end.y - start.y) * t,
-        ),
-    }
-}
-
 fn segment_samples(
     start: Point<f64>,
     command: PathCommand,
@@ -396,8 +360,18 @@ fn segment_samples(
     knots.sort_unstable_by(f64::total_cmp);
     knots.dedup();
     let mut ts = vec![0.0];
+    let radius = |t| pressure_radius(width, pressure_at(profile, t));
+    let radius_error = |a, mid, b| (radius(mid) - (radius(a) + radius(b)) * 0.5).abs();
     for pair in knots.windows(2) {
-        flatten_interval(start, command, profile, width, pair[0], pair[1], 0, &mut ts);
+        flatten_interval(
+            start,
+            command,
+            &radius_error,
+            pair[0],
+            pair[1],
+            0,
+            &mut |t, _| ts.push(t),
+        );
     }
     let mut result = SegmentSamples {
         points: Vec::with_capacity(ts.len()),
@@ -428,50 +402,6 @@ fn segment_samples(
         }
     }
     result
-}
-
-// Recursive bounds carry the original curve, pressure profile, and parameter interval.
-#[allow(clippy::too_many_arguments)]
-fn flatten_interval(
-    start: Point<f64>,
-    command: PathCommand,
-    profile: &[PressureKnot],
-    width: f64,
-    a: f64,
-    b: f64,
-    depth: u8,
-    output: &mut Vec<f64>,
-) {
-    const TOLERANCE: f64 = 0.125;
-    let pa = evaluate_segment(start, command, a);
-    let pb = evaluate_segment(start, command, b);
-    let mid = (a + b) * 0.5;
-    let dx = pb.x - pa.x;
-    let dy = pb.y - pa.y;
-    let chord_sq = dx * dx + dy * dy;
-    let deviation = |t: f64| {
-        let p = evaluate_segment(start, command, t);
-        let ratio = if chord_sq <= 1e-18 {
-            0.0
-        } else {
-            (((p.x - pa.x) * dx + (p.y - pa.y) * dy) / chord_sq).clamp(0.0, 1.0)
-        };
-        (p.x - pa.x - ratio * dx).hypot(p.y - pa.y - ratio * dy)
-    };
-    let bend = deviation(mid)
-        .max(deviation((a + mid) * 0.5))
-        .max(deviation((mid + b) * 0.5));
-    let radius_error = (pressure_radius(width, pressure_at(profile, mid))
-        - (pressure_radius(width, pressure_at(profile, a))
-            + pressure_radius(width, pressure_at(profile, b)))
-            * 0.5)
-        .abs();
-    if depth < 10 && (bend > TOLERANCE || radius_error > TOLERANCE) {
-        flatten_interval(start, command, profile, width, a, mid, depth + 1, output);
-        flatten_interval(start, command, profile, width, mid, b, depth + 1, output);
-    } else {
-        output.push(b);
-    }
 }
 
 fn ribbon_sides(samples: &[(Point<f64>, f64)], width: f64) -> (Vec<[f64; 2]>, Vec<[f64; 2]>) {

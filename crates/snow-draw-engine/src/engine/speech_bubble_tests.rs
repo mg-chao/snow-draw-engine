@@ -225,7 +225,7 @@ fn speech_bubble_template_remaps_bound_text_and_accepts_legacy_three_rectangle()
     let before = body(&source, owner);
     let template: DrawTemplate =
         serde_json::from_slice(&source.serialize_selected_draw_template().unwrap()).unwrap();
-    assert_eq!(template.schema_version, 7);
+    assert_eq!(template.schema_version, crate::DRAW_TEMPLATE_SCHEMA_VERSION);
     assert_eq!(template.elements.len(), 2);
     source
         .insert_draw_template_with_viewport_changes(

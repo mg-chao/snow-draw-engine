@@ -71,12 +71,12 @@ impl Editor {
                 style.stroke_width = (style.stroke_width + delta_y.signum()).clamp(1.0, 72.0);
                 FILTER_STYLE_PROPERTY_STROKE_WIDTH
             } else {
-                if matches!(
-                    style.filter_type,
-                    snow_draw_engine_document::CanvasFilterType::Grayscale
-                        | snow_draw_engine_document::CanvasFilterType::Inversion
-                        | snow_draw_engine_document::CanvasFilterType::SmartErase
-                ) {
+                if style.solid_fill
+                    || self.filter_style_mixed(document)
+                        & crate::FILTER_STYLE_MIXED_CONTAINS_SOLID_FILL
+                        != 0
+                    || !style.filter_type.supports_strength()
+                {
                     return Ok(InteractionOutput::default());
                 }
                 style.strength = (style.strength + delta_y.signum() * 0.01).clamp(0.0, 1.0);

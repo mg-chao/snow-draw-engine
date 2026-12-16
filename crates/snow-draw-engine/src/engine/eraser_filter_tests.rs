@@ -225,8 +225,8 @@ fn eraser_filters_do_not_allow_regular_filter_conversion_or_bad_widths() {
     gesture(&mut engine, viewport, (300.0, 200.0), (400.0, 260.0));
     let id = engine.model.paint_order()[0];
     let mut filter = *engine.model.filter(id).unwrap();
-    filter.filter_type = CanvasFilterType::RestoreBackground;
-    filter.strength = 1.0;
+    filter.paint =
+        snow_draw_engine_document::MosaicPaint::effect(CanvasFilterType::RestoreBackground, 1.0);
     let mut tx = Transaction::new("convert regular filter");
     tx.update_filter(id, filter);
     assert_eq!(
@@ -390,7 +390,10 @@ fn eraser_filters_cannot_hide_or_change_stored_coverage() {
         ElementData::Filter(_)
     ));
     let invalid = FilterData {
-        filter_type: CanvasFilterType::RestoreBackground,
+        paint: snow_draw_engine_document::MosaicPaint::effect(
+            CanvasFilterType::RestoreBackground,
+            0.5,
+        ),
         ..FilterData::default()
     };
     assert!(snow_draw_engine_document::validate_filter(&invalid).is_err());
@@ -419,7 +422,10 @@ fn eraser_filters_restore_rejects_malformed_coverage_atomically() {
                         ..*filter
                     },
                     FilterData {
-                        strength: 0.5,
+                        paint: snow_draw_engine_document::MosaicPaint::effect(
+                            CanvasFilterType::RestoreBackground,
+                            0.5,
+                        ),
                         ..*filter
                     },
                     FilterData {
@@ -437,7 +443,10 @@ fn eraser_filters_restore_rejects_malformed_coverage_atomically() {
                         ..filter.clone()
                     },
                     PenFilterData {
-                        strength: 0.5,
+                        paint: snow_draw_engine_document::MosaicPaint::effect(
+                            CanvasFilterType::RestoreBackground,
+                            0.5,
+                        ),
                         ..filter.clone()
                     },
                     PenFilterData {

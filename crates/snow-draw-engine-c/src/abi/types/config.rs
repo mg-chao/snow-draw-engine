@@ -121,6 +121,8 @@ pub struct SnowFilterStyle {
     pub strength: f64,
     pub opacity: f64,
     pub stroke_width: f64,
+    pub solid_fill: u32,
+    pub solid_fill_color: SnowColorRgba8,
 }
 
 #[repr(C)]

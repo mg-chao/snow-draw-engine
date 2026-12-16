@@ -3,19 +3,17 @@ use snow_draw_engine_core::{
     arrow::{ArrowType, Arrowhead, StrokeStyle},
 };
 use snow_draw_engine_document::{
-    ArrowData, FillStyle, FilterData, HighlightShape, MIN_SERIAL_NUMBER_FONT_SIZE,
-    MIN_TEXT_FONT_SIZE, RectangleData, SerialNumberData, SpotlightConfig, TextData, Transaction,
-    WatermarkConfig, normalize_font_family, resolve_serial_number_data_diameter,
-    serial_number_rect_proxy, serial_number_with_label_style, text_with_auto_resize_layout,
-    text_with_wrapped_layout, validate_serial_number, validate_text,
+    ArrowData, FillStyle, HighlightShape, MIN_SERIAL_NUMBER_FONT_SIZE, MIN_TEXT_FONT_SIZE,
+    RectangleData, SerialNumberData, SpotlightConfig, TextData, Transaction, WatermarkConfig,
+    normalize_font_family, resolve_serial_number_data_diameter, serial_number_rect_proxy,
+    serial_number_with_label_style, text_with_auto_resize_layout, text_with_wrapped_layout,
+    validate_serial_number, validate_text,
 };
 use snow_draw_engine_interaction::Modifiers;
 use snow_draw_engine_model::DocumentModel;
 
 use crate::{
     ActiveTool, ApplyTransactionCommand, ArrowStyle, Editor, EditorCommand, ElementCreationPreview,
-    FILTER_STYLE_PROPERTY_OPACITY, FILTER_STYLE_PROPERTY_STRENGTH,
-    FILTER_STYLE_PROPERTY_STROKE_WIDTH, FILTER_STYLE_PROPERTY_TYPE, FilterStyle,
     RectangleShapeStyle, SERIAL_NUMBER_STYLE_MIXED_COLOR, SERIAL_NUMBER_STYLE_MIXED_FILL,
     SERIAL_NUMBER_STYLE_MIXED_FILL_STYLE, SERIAL_NUMBER_STYLE_MIXED_FONT_FAMILY,
     SERIAL_NUMBER_STYLE_MIXED_FONT_SIZE, SERIAL_NUMBER_STYLE_MIXED_NUMBER,
@@ -985,26 +983,12 @@ impl Editor {
         if self.state.active_tool == ActiveTool::SpeechBubble {
             return StyleToolbarSource::DefaultSpeechBubble;
         }
-        if primary.is_some_and(|id| document.pen_filter(id).is_ok()) {
-            StyleToolbarSource::SelectedPenFilter
-        } else if primary.is_some_and(|id| document.filter(id).is_ok()) {
-            StyleToolbarSource::SelectedRectangleFilter
-        } else if self
-            .state
-            .selection
-            .ids
-            .iter()
-            .any(|id| document.pen_filter(*id).is_ok())
-        {
-            StyleToolbarSource::SelectedPenFilter
-        } else if self
-            .state
-            .selection
-            .ids
-            .iter()
-            .any(|id| document.filter(*id).is_ok())
-        {
-            StyleToolbarSource::SelectedRectangleFilter
+        if let Some((family, _)) = self.selected_mosaic(document) {
+            if family == crate::mosaic::Family::Pen {
+                StyleToolbarSource::SelectedPenFilter
+            } else {
+                StyleToolbarSource::SelectedRectangleFilter
+            }
         } else if primary.is_some_and(|id| document.text(id).is_ok()) {
             StyleToolbarSource::SelectedText
         } else if primary.is_some_and(|id| document.serial_number(id).is_ok()) {
@@ -1112,330 +1096,6 @@ impl Editor {
             self.state.default_brush_eraser = style;
         }
         Ok(())
-    }
-
-    pub fn filter_style(&self, document: &DocumentModel) -> FilterStyle {
-        let pen_style = |id| {
-            document.pen_filter(id).ok().map(|filter| FilterStyle {
-                filter_type: filter.filter_type,
-                strength: filter.strength,
-                opacity: filter.opacity,
-                stroke_width: filter.stroke_width,
-            })
-        };
-        let rectangle_style = |id| {
-            document.filter(id).ok().map(|filter| FilterStyle {
-                filter_type: filter.filter_type,
-                strength: filter.strength,
-                opacity: filter.opacity,
-                stroke_width: 2.0,
-            })
-        };
-        // Match the family and primary element chosen by the toolbar source.
-        let selected = self
-            .state
-            .selection
-            .primary
-            .and_then(|id| pen_style(id).or_else(|| rectangle_style(id)))
-            .or_else(|| self.state.selection.ids.iter().copied().find_map(pen_style))
-            .or_else(|| {
-                self.state
-                    .selection
-                    .ids
-                    .iter()
-                    .copied()
-                    .find_map(rectangle_style)
-            });
-        selected.unwrap_or_else(|| {
-            if self.state.active_tool == ActiveTool::PenFilter {
-                let filter = &self.state.default_pen_filter;
-                FilterStyle {
-                    filter_type: filter.filter_type,
-                    strength: filter.strength,
-                    opacity: filter.opacity,
-                    stroke_width: filter.stroke_width,
-                }
-            } else {
-                let filter = &self.state.default_filter;
-                FilterStyle {
-                    filter_type: if self.state.active_tool == ActiveTool::AutoFilter
-                        && filter.filter_type
-                            == snow_draw_engine_document::CanvasFilterType::SmartErase
-                    {
-                        snow_draw_engine_document::CanvasFilterType::Mosaic
-                    } else {
-                        filter.filter_type
-                    },
-                    strength: filter.strength,
-                    opacity: filter.opacity,
-                    stroke_width: self.state.default_filter_stroke_width,
-                }
-            }
-        })
-    }
-
-    pub fn filter_style_mixed(&self, document: &DocumentModel) -> u32 {
-        let selected = self
-            .state
-            .selection
-            .ids
-            .iter()
-            .filter_map(|id| {
-                document
-                    .pen_filter(*id)
-                    .ok()
-                    .map(|filter| FilterStyle {
-                        filter_type: filter.filter_type,
-                        strength: filter.strength,
-                        opacity: filter.opacity,
-                        stroke_width: filter.stroke_width,
-                    })
-                    .or_else(|| {
-                        document.filter(*id).ok().map(|filter| FilterStyle {
-                            filter_type: filter.filter_type,
-                            strength: filter.strength,
-                            opacity: filter.opacity,
-                            stroke_width: 0.0,
-                        })
-                    })
-            })
-            .collect::<Vec<_>>();
-        let Some(first) = selected.first() else {
-            return 0;
-        };
-        // Capability bits identify affected families as well as Smart Erase,
-        // independently of which filter is the primary selection.
-        let contains_both_filters = if self
-            .state
-            .selection
-            .ids
-            .iter()
-            .any(|id| document.filter(*id).is_ok())
-            && self
-                .state
-                .selection
-                .ids
-                .iter()
-                .any(|id| document.pen_filter(*id).is_ok())
-        {
-            crate::FILTER_STYLE_MIXED_CONTAINS_BOTH_FILTERS
-        } else {
-            0
-        };
-        let contains_smart_erase = if selected
-            .iter()
-            .any(|f| f.filter_type == snow_draw_engine_document::CanvasFilterType::SmartErase)
-        {
-            1 << 31
-        } else {
-            0
-        };
-        selected.iter().skip(1).fold(
-            contains_both_filters | contains_smart_erase,
-            |mixed, filter| {
-                mixed
-                    | if filter.filter_type != first.filter_type {
-                        FILTER_STYLE_PROPERTY_TYPE
-                    } else {
-                        0
-                    }
-                    | if (filter.strength - first.strength).abs() > f64::EPSILON {
-                        FILTER_STYLE_PROPERTY_STRENGTH
-                    } else {
-                        0
-                    }
-                    | if (filter.opacity - first.opacity).abs() > f64::EPSILON {
-                        FILTER_STYLE_PROPERTY_OPACITY
-                    } else {
-                        0
-                    }
-                    | if (filter.stroke_width - first.stroke_width).abs() > f64::EPSILON {
-                        FILTER_STYLE_PROPERTY_STROKE_WIDTH
-                    } else {
-                        0
-                    }
-            },
-        )
-    }
-
-    fn validate_filter_style_patch(style: FilterStyle, properties: u32) -> Result<(), ErrorCode> {
-        if style.filter_type == snow_draw_engine_document::CanvasFilterType::RestoreBackground
-            || properties
-                & !(FILTER_STYLE_PROPERTY_TYPE
-                    | FILTER_STYLE_PROPERTY_STRENGTH
-                    | FILTER_STYLE_PROPERTY_OPACITY
-                    | FILTER_STYLE_PROPERTY_STROKE_WIDTH)
-                != 0
-            || !style.opacity.is_finite()
-            || !(0.0..=1.0).contains(&style.opacity)
-            || (properties & FILTER_STYLE_PROPERTY_STROKE_WIDTH != 0
-                && (!style.stroke_width.is_finite() || !(1.0..=72.0).contains(&style.stroke_width)))
-        {
-            return Err(ErrorCode::InvalidArgument);
-        }
-        Ok(())
-    }
-
-    fn update_shared_filter_strength(&mut self, strength: f64) {
-        self.state.default_filter.strength = if self.state.default_filter.filter_type
-            == snow_draw_engine_document::CanvasFilterType::SmartErase
-        {
-            0.5
-        } else {
-            strength
-        };
-        self.state.default_pen_filter.strength = if self.state.default_pen_filter.filter_type
-            == snow_draw_engine_document::CanvasFilterType::SmartErase
-        {
-            0.5
-        } else {
-            strength
-        };
-    }
-
-    // Creation defaults share strength, while the other properties belong to
-    // the named filter family. Selection and the active tool remain untouched.
-    pub fn set_filter_creation_style(
-        &mut self,
-        style: FilterStyle,
-        properties: u32,
-        tool: ActiveTool,
-    ) -> Result<(), ErrorCode> {
-        if !matches!(tool, ActiveTool::RectangleFilter | ActiveTool::PenFilter) {
-            return Err(ErrorCode::InvalidArgument);
-        }
-        Self::validate_filter_style_patch(style, properties)?;
-        let strength = FilterData::normalized_strength(style.strength);
-        if properties & FILTER_STYLE_PROPERTY_STRENGTH != 0 {
-            self.update_shared_filter_strength(strength);
-        }
-        if tool == ActiveTool::PenFilter {
-            if properties & FILTER_STYLE_PROPERTY_TYPE != 0 {
-                self.state.default_pen_filter.filter_type = style.filter_type;
-            }
-            if properties & FILTER_STYLE_PROPERTY_STRENGTH != 0 {
-                self.state.default_pen_filter.strength = strength;
-            }
-            if properties & FILTER_STYLE_PROPERTY_OPACITY != 0 {
-                self.state.default_pen_filter.opacity = style.opacity;
-            }
-            if properties & FILTER_STYLE_PROPERTY_STROKE_WIDTH != 0 {
-                self.state.default_pen_filter.stroke_width = style.stroke_width;
-            }
-        } else {
-            if properties & FILTER_STYLE_PROPERTY_TYPE != 0 {
-                self.state.default_filter.filter_type = style.filter_type;
-            }
-            if properties & FILTER_STYLE_PROPERTY_STRENGTH != 0 {
-                self.state.default_filter.strength = strength;
-            }
-            if properties & FILTER_STYLE_PROPERTY_OPACITY != 0 {
-                self.state.default_filter.opacity = style.opacity;
-            }
-            if properties & FILTER_STYLE_PROPERTY_STROKE_WIDTH != 0 {
-                self.state.default_filter_stroke_width = style.stroke_width;
-            }
-        }
-        if self.state.default_filter.filter_type
-            == snow_draw_engine_document::CanvasFilterType::SmartErase
-        {
-            self.state.default_filter.strength = 0.5;
-        }
-        if self.state.default_pen_filter.filter_type
-            == snow_draw_engine_document::CanvasFilterType::SmartErase
-        {
-            self.state.default_pen_filter.strength = 0.5;
-        }
-        Ok(())
-    }
-
-    pub fn set_filter_style(
-        &mut self,
-        document: &DocumentModel,
-        style: FilterStyle,
-        properties: u32,
-    ) -> Result<Option<EditorCommand>, ErrorCode> {
-        Self::validate_filter_style_patch(style, properties)?;
-        let selected_ids = self
-            .state
-            .selection
-            .ids
-            .iter()
-            .copied()
-            .filter(|id| document.filter(*id).is_ok() || document.pen_filter(*id).is_ok())
-            .collect::<Vec<_>>();
-        if selected_ids.is_empty() {
-            let tool = if self.state.active_tool == ActiveTool::PenFilter {
-                ActiveTool::PenFilter
-            } else {
-                ActiveTool::RectangleFilter
-            };
-            self.set_filter_creation_style(style, properties, tool)?;
-            return Ok(None);
-        }
-        // The property mask updates each affected family's creation style as
-        // well as its selected elements, without adopting untouched properties.
-        if selected_ids
-            .iter()
-            .any(|id| document.pen_filter(*id).is_ok())
-        {
-            self.set_filter_creation_style(style, properties, ActiveTool::PenFilter)?;
-        }
-        if selected_ids.iter().any(|id| document.filter(*id).is_ok()) {
-            self.set_filter_creation_style(
-                style,
-                properties & !FILTER_STYLE_PROPERTY_STROKE_WIDTH,
-                ActiveTool::RectangleFilter,
-            )?;
-        }
-        let strength = FilterData::normalized_strength(style.strength);
-        let mut transaction = Transaction::new("update filter style");
-        for id in selected_ids {
-            if let Ok(current) = document.pen_filter(id) {
-                let mut updated = current.clone();
-                if properties & FILTER_STYLE_PROPERTY_TYPE != 0 {
-                    updated.filter_type = style.filter_type;
-                }
-                if properties & FILTER_STYLE_PROPERTY_STRENGTH != 0 {
-                    updated.strength = strength;
-                }
-                if properties & FILTER_STYLE_PROPERTY_OPACITY != 0 {
-                    updated.opacity = style.opacity;
-                }
-                if properties & FILTER_STYLE_PROPERTY_STROKE_WIDTH != 0 {
-                    updated.stroke_width = style.stroke_width;
-                }
-                if updated.filter_type == snow_draw_engine_document::CanvasFilterType::SmartErase {
-                    updated.strength = 0.5;
-                }
-                if updated != *current {
-                    transaction.update_pen_filter(id, updated);
-                }
-            } else if let Ok(current) = document.filter(id) {
-                let mut updated = *current;
-                if properties & FILTER_STYLE_PROPERTY_TYPE != 0 {
-                    updated.filter_type = style.filter_type;
-                }
-                if properties & FILTER_STYLE_PROPERTY_STRENGTH != 0 {
-                    updated.strength = strength;
-                }
-                if properties & FILTER_STYLE_PROPERTY_OPACITY != 0 {
-                    updated.opacity = style.opacity;
-                }
-                if updated.filter_type == snow_draw_engine_document::CanvasFilterType::SmartErase {
-                    updated.strength = 0.5;
-                }
-                if updated != *current {
-                    transaction.update_filter(id, updated);
-                }
-            }
-        }
-        if transaction.is_empty() {
-            return Ok(None);
-        }
-        Ok(Some(EditorCommand::ApplyTransaction(
-            ApplyTransactionCommand::new(transaction),
-        )))
     }
 
     pub fn shape_style(&self, document: &DocumentModel) -> ShapeStyle {
@@ -2538,7 +2198,12 @@ impl Editor {
 mod tests {
     use super::*;
     use crate::defaults::editor_style_defaults;
+    use crate::{
+        FILTER_STYLE_PROPERTY_OPACITY, FILTER_STYLE_PROPERTY_STRENGTH,
+        FILTER_STYLE_PROPERTY_STROKE_WIDTH, FILTER_STYLE_PROPERTY_TYPE, FilterStyle,
+    };
     use snow_draw_engine_core::Point;
+    use snow_draw_engine_document::FilterData;
     use snow_draw_engine_document::{
         ElementId, ElementMeta, TextLayoutSize, resolve_serial_number_style_diameter,
     };
@@ -2670,12 +2335,14 @@ mod tests {
             strength: 0.3,
             opacity: 0.6,
             stroke_width: 7.0,
+            ..Default::default()
         };
         let pen = FilterStyle {
             filter_type: snow_draw_engine_document::CanvasFilterType::Brightness,
             strength: 0.8,
             opacity: 0.9,
             stroke_width: 20.0,
+            ..Default::default()
         };
         for _ in 0..128 {
             editor
@@ -2695,14 +2362,14 @@ mod tests {
             assert_eq!(editor.active_tool(), ActiveTool::Select);
             assert_eq!(editor.state.selection, selected);
             assert_eq!(document.filter(id).unwrap(), &filter);
-            assert_eq!(editor.filter_style(&document).strength, filter.strength);
+            assert_eq!(editor.filter_style(&document).paint(), filter.paint);
             assert_eq!(
                 editor.state.default_filter.filter_type,
                 rectangle.filter_type
             );
             assert_eq!(editor.state.default_filter.opacity, rectangle.opacity);
             assert_eq!(
-                editor.state.default_filter_stroke_width,
+                editor.state.default_filter.stroke_width,
                 rectangle.stroke_width
             );
             assert_eq!(editor.state.default_filter.strength, pen.strength);
@@ -2724,6 +2391,7 @@ mod tests {
             strength: 0.8,
             opacity: 0.9,
             stroke_width: 20.0,
+            ..Default::default()
         };
         let before = editor.state.clone();
         for (patch, properties, tool) in [
@@ -2761,7 +2429,7 @@ mod tests {
             .unwrap();
         assert_eq!(editor.state.default_filter.strength, 0.8);
         assert_eq!(editor.state.default_pen_filter.strength, 0.5);
-        let pen = editor.state.default_pen_filter.clone();
+        let pen = editor.state.default_pen_filter;
         let rectangle = FilterStyle {
             filter_type: snow_draw_engine_document::CanvasFilterType::Inversion,
             opacity: 0.4,
@@ -3885,7 +3553,10 @@ mod tests {
                     id,
                     ElementMeta::default(),
                     FilterData {
-                        filter_type: CanvasFilterType::GaussianBlur,
+                        paint: snow_draw_engine_document::MosaicPaint::effect(
+                            CanvasFilterType::GaussianBlur,
+                            0.5,
+                        ),
                         opacity: 0.2,
                         ..Default::default()
                     },
@@ -3898,7 +3569,10 @@ mod tests {
                     id,
                     ElementMeta::default(),
                     PenFilterData {
-                        filter_type: CanvasFilterType::Brightness,
+                        paint: snow_draw_engine_document::MosaicPaint::effect(
+                            CanvasFilterType::Brightness,
+                            0.5,
+                        ),
                         opacity: 0.3,
                         stroke_width: 12.0,
                         width: 10.0,
@@ -3911,8 +3585,8 @@ mod tests {
             document.apply_transaction(insert).unwrap();
             let mut editor = Editor::new(Default::default()).unwrap();
             let original_rectangle = editor.state.default_filter;
-            let original_pen = editor.state.default_pen_filter.clone();
-            let original_rectangle_stroke = editor.state.default_filter_stroke_width;
+            let original_pen = editor.state.default_pen_filter;
+            let original_rectangle_stroke = editor.state.default_filter.stroke_width;
             editor.set_active_tool(ActiveTool::Select).unwrap();
             editor.set_selection_state(ids.clone(), ids.first().copied());
             assert_eq!(
@@ -3976,7 +3650,7 @@ mod tests {
                 if pen { 19.0 } else { original_pen.stroke_width }
             );
             assert_eq!(
-                editor.state.default_filter_stroke_width,
+                editor.state.default_filter.stroke_width,
                 original_rectangle_stroke
             );
             assert_eq!(
@@ -4464,6 +4138,7 @@ mod tests {
                     strength: 2.0,
                     opacity: 0.75,
                     stroke_width: 2.0,
+                    ..Default::default()
                 },
                 FILTER_STYLE_PROPERTY_TYPE
                     | FILTER_STYLE_PROPERTY_STRENGTH
@@ -4477,10 +4152,12 @@ mod tests {
         assert_eq!(command.transaction.operations().len(), 2);
         document.apply_transaction(command.transaction).unwrap();
         assert_eq!(
-            document.filter(filter_id).unwrap().filter_type,
-            snow_draw_engine_document::CanvasFilterType::Inversion
+            document.filter(filter_id).unwrap().paint,
+            snow_draw_engine_document::MosaicPaint::effect(
+                snow_draw_engine_document::CanvasFilterType::Inversion,
+                1.0
+            )
         );
-        assert_eq!(document.filter(filter_id).unwrap().strength, 1.0);
         assert_eq!(document.filter(filter_id).unwrap().opacity, 0.75);
         assert_eq!(document.filter(second_filter_id).unwrap().opacity, 0.75);
         assert_eq!(*document.rectangle(rectangle_id).unwrap(), rectangle);

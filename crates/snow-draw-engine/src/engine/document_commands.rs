@@ -208,7 +208,7 @@ impl Engine {
         category: &str,
     ) -> Result<MutationResult, ErrorCode> {
         let style = self.viewport_style_toolbar_state(viewport)?.filter_style;
-        let ids: Vec<_> = self
+        let ids: std::collections::HashSet<_> = self
             .model
             .auto_filter_regions()
             .map(|r| {
@@ -219,9 +219,9 @@ impl Engine {
                     .collect()
             })
             .unwrap_or_default();
-        let transaction =
-            self.model
-                .auto_filter_fill_transaction(&ids, style.filter_type, style.strength, false);
+        let transaction = self
+            .model
+            .paint_regions_transaction(&ids, style.paint(), false);
         if transaction.is_empty() {
             return Ok(MutationResult::default());
         }
