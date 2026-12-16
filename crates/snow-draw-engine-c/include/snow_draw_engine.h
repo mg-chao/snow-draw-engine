@@ -3,7 +3,6 @@
 #include <stdint.h>
 #include <stddef.h>
 
-#define SNOW_ARROW_PATH_UTF8_CAPACITY 4096
 #define SNOW_ARROWHEAD_PRIMITIVE_CAPACITY 16
 #define SNOW_ARROWHEAD_PRIMITIVE_POINT_CAPACITY 8
 #define SNOW_FONT_FAMILY_UTF8_CAPACITY 128
@@ -37,8 +36,6 @@ typedef enum SnowError {
     SNOW_ERROR_INTERNAL = 7
 } SnowError;
 
-SnowError snow_runtime_serialize_document_session(SnowRuntime runtime, uint8_t* buffer,
-                                                  size_t buffer_capacity, size_t* out_size);
 // Serializes once into an independent snapshot owned by the returned handle.
 // Release it with snow_serialized_bytes_destroy after copying/consuming its data.
 SnowError snow_runtime_serialize_document_session_bytes(SnowRuntime runtime,
@@ -66,14 +63,6 @@ SnowError snow_runtime_serialize_selected_draw_template(SnowRuntime runtime, uin
                                                         size_t buffer_capacity, size_t* out_size);
 SnowError snow_runtime_serialize_selected_element_ids(SnowRuntime runtime, uint8_t* buffer,
                                                       size_t buffer_capacity, size_t* out_size);
-SnowError snow_runtime_create_from_document_session_with_config(const uint8_t* bytes, size_t size,
-                                                                const SnowRuntimeConfig* config,
-                                                                SnowRuntime* out_runtime);
-SnowError snow_runtime_serialize_document_history(SnowRuntime runtime, uint8_t* buffer,
-                                                  size_t buffer_capacity, size_t* out_size);
-SnowError snow_runtime_create_from_document_history_with_config(const uint8_t* bytes, size_t size,
-                                                                const SnowRuntimeConfig* config,
-                                                                SnowRuntime* out_runtime);
 
 typedef enum SnowZoomFocus {
     SNOW_ZOOM_FOCUS_POINTER = 0,
@@ -112,8 +101,6 @@ typedef enum SnowActiveTool {
     SNOW_ACTIVE_TOOL_SPEECH_BUBBLE = 20,
     SNOW_ACTIVE_TOOL_BRACKET = 21
 } SnowActiveTool;
-#define SNOW_ACTIVE_TOOL_FILTER SNOW_ACTIVE_TOOL_RECTANGLE_FILTER
-#define SNOW_ACTIVE_TOOL_HIGHLIGHT SNOW_ACTIVE_TOOL_RECTANGLE_HIGHLIGHT
 
 typedef enum SnowStyleToolbarSource {
     SNOW_STYLE_TOOLBAR_SOURCE_DEFAULT_RECTANGLE = 0,
@@ -153,13 +140,6 @@ typedef enum SnowStyleToolbarSource {
     SNOW_STYLE_TOOLBAR_SOURCE_DEFAULT_BRACKET = 34,
     SNOW_STYLE_TOOLBAR_SOURCE_SELECTED_BRACKET = 35
 } SnowStyleToolbarSource;
-#define SNOW_STYLE_TOOLBAR_SOURCE_DEFAULT_FILTER SNOW_STYLE_TOOLBAR_SOURCE_DEFAULT_RECTANGLE_FILTER
-#define SNOW_STYLE_TOOLBAR_SOURCE_SELECTED_FILTER                                                  \
-    SNOW_STYLE_TOOLBAR_SOURCE_SELECTED_RECTANGLE_FILTER
-#define SNOW_STYLE_TOOLBAR_SOURCE_DEFAULT_HIGHLIGHT                                                \
-    SNOW_STYLE_TOOLBAR_SOURCE_DEFAULT_RECTANGLE_HIGHLIGHT
-#define SNOW_STYLE_TOOLBAR_SOURCE_SELECTED_HIGHLIGHT                                               \
-    SNOW_STYLE_TOOLBAR_SOURCE_SELECTED_RECTANGLE_HIGHLIGHT
 
 typedef enum SnowFilterType {
     SNOW_FILTER_TYPE_MOSAIC = 0,
@@ -577,7 +557,6 @@ typedef enum SnowShapeKind {
     SNOW_SHAPE_KIND_SPOTLIGHT = 6,
     SNOW_SHAPE_KIND_SPEECH_BUBBLE = 7
 } SnowShapeKind;
-#define SNOW_SHAPE_KIND_HIGHLIGHT SNOW_SHAPE_KIND_RECTANGLE_HIGHLIGHT
 
 #define SNOW_SHAPE_STYLE_PROPERTY_FILL (1u << 0)
 #define SNOW_SHAPE_STYLE_PROPERTY_FILL_STYLE (1u << 1)
@@ -612,31 +591,6 @@ typedef enum SnowShapeKind {
      SNOW_SHAPE_STYLE_PROPERTY_STROKE | SNOW_SHAPE_STYLE_PROPERTY_STROKE_WIDTH |                   \
      SNOW_SHAPE_STYLE_PROPERTY_STROKE_STYLE | SNOW_SHAPE_STYLE_PROPERTY_OPACITY |                  \
      SNOW_SHAPE_STYLE_PROPERTY_BRUSH_MODE)
-
-typedef struct SnowRectangleShapeStyle {
-    SnowColorRgba8 fill;
-    SnowFillStyle fill_style;
-    SnowColorRgba8 stroke;
-    double stroke_width;
-    SnowStrokeStyle stroke_style;
-    SnowStrokeRenderingStyle stroke_rendering_style;
-    SnowCornerRadii corner_radii;
-} SnowRectangleShapeStyle;
-
-typedef struct SnowArrowStyle {
-    SnowColorRgba8 stroke;
-    double stroke_width;
-    SnowArrowhead start_arrowhead;
-    SnowArrowhead end_arrowhead;
-    SnowStrokeStyle stroke_style;
-    SnowStrokeRenderingStyle stroke_rendering_style;
-    SnowArrowType arrow_type;
-    SnowArrowShaftType arrow_shaft_type;
-    double arrow_ratio;
-    uint8_t reserved0[4];
-    SnowColorRgba8 arrow_outline_color;
-    double arrow_outline_width;
-} SnowArrowStyle;
 
 typedef struct SnowTextStyle {
     SnowColorRgba8 color;
@@ -728,18 +682,18 @@ typedef uint32_t SnowSymbolType;
 #define SNOW_SYMBOL_BRACKET 0u
 #define SNOW_SYMBOL_CHECK_MARK 1u
 #define SNOW_SYMBOL_CROSS 2u
-#define SNOW_SYMBOL_STYLE_PROPERTY_TYPE (1u << 2)
-#define SNOW_SYMBOL_STYLE_PROPERTY_WIDTH (1u << 3)
-#define SNOW_SYMBOL_STYLE_PROPERTY_ALL 7u
-#define SNOW_SYMBOL_STYLE_PROPERTY_ALL_V2 (SNOW_SYMBOL_STYLE_PROPERTY_ALL | SNOW_SYMBOL_STYLE_PROPERTY_WIDTH)
 
 typedef struct SnowBracketStyle {
     SnowColorRgba8 stroke;
+    SnowSymbolType symbol_type;
     double stroke_width;
+    double symbol_width;
 } SnowBracketStyle;
 #define SNOW_BRACKET_STYLE_PROPERTY_STROKE (1u << 0)
 #define SNOW_BRACKET_STYLE_PROPERTY_STROKE_WIDTH (1u << 1)
-#define SNOW_BRACKET_STYLE_PROPERTY_ALL 3u
+#define SNOW_BRACKET_STYLE_PROPERTY_TYPE (1u << 2)
+#define SNOW_BRACKET_STYLE_PROPERTY_WIDTH (1u << 3)
+#define SNOW_BRACKET_STYLE_PROPERTY_ALL 15u
 
 typedef struct SnowAngleStyle {
     SnowColorRgba8 stroke;
@@ -1060,10 +1014,6 @@ SnowError snow_viewport_get_speech_bubble_text_target(SnowRuntime runtime, SnowV
                                                       uint8_t use_point, double x, double y,
                                                       SnowTextElementInfo* out_info,
                                                       SnowTextStyle* out_style, uint8_t* out_found);
-SnowError snow_viewport_take_speech_bubble_text_edit_request(SnowRuntime runtime,
-                                                             SnowViewport viewport,
-                                                             SnowElementId* out_owner,
-                                                             uint8_t* out_requested);
 /* Resolves and consumes the requested bubble's text target independently of selection. */
 SnowError snow_viewport_take_speech_bubble_text_edit_target(SnowRuntime runtime,
                                                             SnowViewport viewport,
@@ -1091,12 +1041,6 @@ typedef struct SnowArrowTextLayoutRequest {
     double max_width;
     uint32_t distance_value_chars;
 } SnowArrowTextLayoutRequest;
-
-typedef struct SnowArrowTextLayoutResult {
-    SnowElementId text_id;
-    uint64_t key;
-    SnowTextLayoutSize size;
-} SnowArrowTextLayoutResult;
 
 typedef struct SnowArrowTextLayoutMetrics {
     SnowElementId text_id;
@@ -1140,20 +1084,9 @@ SnowError snow_viewport_commit_distance_value_ex(SnowRuntime runtime, SnowViewpo
 SnowError snow_viewport_get_arrow_text_layout_requests(SnowRuntime runtime, SnowViewport viewport,
                                                        SnowArrowTextLayoutRequest* out_items,
                                                        uint32_t capacity, uint32_t* out_count);
-SnowError snow_viewport_apply_arrow_text_layouts_ex(SnowRuntime runtime, SnowViewport viewport,
-                                                    const SnowArrowTextLayoutResult* layouts,
-                                                    uint32_t count,
-                                                    SnowChangedViewportList* out_changed_viewports);
 SnowError snow_viewport_apply_arrow_text_layout_metrics_ex(
     SnowRuntime runtime, SnowViewport viewport, const SnowArrowTextLayoutMetrics* layouts,
     uint32_t count, SnowChangedViewportList* out_changed_viewports);
-SnowError snow_viewport_get_serial_label_layout_request(SnowRuntime runtime, SnowViewport viewport,
-                                                        SnowSerialLabelLayoutRequest* out_request,
-                                                        uint8_t* out_has_request);
-SnowError
-snow_viewport_apply_serial_label_layout_ex(SnowRuntime runtime, SnowViewport viewport,
-                                           SnowElementId text_id, SnowTextLayoutSize layout,
-                                           SnowChangedViewportList* out_changed_viewports);
 SnowError snow_viewport_get_bound_label_layout_request(SnowRuntime runtime, SnowViewport viewport,
                                                        SnowSerialLabelLayoutRequest* out_request,
                                                        uint8_t* out_has_request);
@@ -1531,17 +1464,6 @@ SnowError snow_runtime_create_from_drawing(const uint8_t* bytes, size_t size,
                                            const SnowRuntimeConfig* config, uint8_t history_only,
                                            SnowTextLayoutMeasurer measure,
                                            SnowRuntime* out_runtime);
-SnowError snow_runtime_create_from_drawing_v2(const uint8_t* bytes, size_t size,
-                                              const SnowRuntimeConfig* config, uint8_t history_only,
-                                              SnowTextLayoutMeasurer measure,
-                                              SnowSymbolType symbol_type, SnowRuntime* out_runtime);
-SnowError snow_runtime_create_from_drawing_v3(const uint8_t* bytes, size_t size,
-                                              const SnowRuntimeConfig* config, uint8_t history_only,
-                                              SnowTextLayoutMeasurer measure,
-                                              SnowSymbolType symbol_type, double symbol_width, SnowRuntime* out_runtime);
-
-/* Conservative ink (fill padding plus text stroke halo) for dirty regions. */
-SnowTextPaintOutset snow_scene_text_paint_outset(const SnowSceneDisplayItem* item);
 /* Fill-pill padding only. The host text painter must consume this instead of
    measuring its own padding so the painted edge matches the dirty regions. */
 SnowTextPaintOutset snow_scene_text_fill_outset(const SnowSceneDisplayItem* item);
@@ -1577,7 +1499,9 @@ typedef struct SnowSymbolCursorPreview {
     double stroke_width;
 } SnowSymbolCursorPreview;
 SnowError snow_viewport_get_symbol_cursor_preview(SnowRuntime runtime, SnowViewport viewport,
-    double view_x, double view_y, SnowModifiers modifiers, SnowSymbolCursorPreview* out_preview);
+                                                  double view_x, double view_y,
+                                                  SnowModifiers modifiers,
+                                                  SnowSymbolCursorPreview* out_preview);
 
 /* Read-only next badge at the pointer's view position, using current creation defaults.
  * The visitor borrows the item and its pointer fields only for the callback's duration,
@@ -1639,29 +1563,14 @@ typedef struct SnowOverlayDisplayItem {
     double arrow_outline_width;
 } SnowOverlayDisplayItem;
 
-SnowError snow_runtime_create(SnowRuntime* out_runtime);
-
+/* A null config uses engine defaults. */
 SnowError snow_runtime_create_with_config(const SnowRuntimeConfig* config,
                                           SnowRuntime* out_runtime);
-SnowError snow_runtime_create_with_config_v2(const SnowRuntimeConfig* config,
-                                             SnowSymbolType symbol_type, SnowRuntime* out_runtime);
-SnowError snow_runtime_create_with_config_v3(const SnowRuntimeConfig* config,
-                                             SnowSymbolType symbol_type, double symbol_width, SnowRuntime* out_runtime);
-
 SnowError snow_runtime_style_defaults_default(SnowStyleDefaults* out_defaults);
 
 SnowError snow_runtime_clone_document_session_with_config(SnowRuntime source,
                                                           const SnowRuntimeConfig* config,
                                                           SnowRuntime* out_runtime);
-SnowError snow_runtime_clone_document_session_with_config_v2(SnowRuntime source,
-                                                             const SnowRuntimeConfig* config,
-                                                             SnowSymbolType symbol_type,
-                                                             SnowRuntime* out_runtime);
-SnowError snow_runtime_clone_document_session_with_config_v3(SnowRuntime source,
-                                                             const SnowRuntimeConfig* config,
-                                                             SnowSymbolType symbol_type, double symbol_width,
-                                                             SnowRuntime* out_runtime);
-
 void snow_runtime_destroy(SnowRuntime runtime);
 
 /* Nestable presentation scope: mutations and host text metrics remain queryable,
@@ -1713,26 +1622,12 @@ SnowError snow_viewport_set_active_tool_ex(SnowRuntime runtime, SnowViewport vie
 SnowError snow_viewport_get_active_tool(SnowRuntime runtime, SnowViewport viewport,
                                         SnowActiveTool* out_tool);
 
-SnowError snow_viewport_get_snap_config(SnowRuntime runtime, SnowViewport viewport,
-                                        SnowSnapConfig* out_config);
-
-SnowError snow_viewport_set_snap_config_ex(SnowRuntime runtime, SnowViewport viewport,
-                                           const SnowSnapConfig* config,
-                                           SnowChangedViewportList* out_changed_viewports);
-
 /* Transient canvas-coordinate targets; each axis accepts at most two positions. */
 SnowError snow_viewport_set_snap_guide_targets_ex(SnowRuntime runtime, SnowViewport viewport,
                                                   const double* vertical_xs, size_t vertical_count,
                                                   const double* horizontal_ys,
                                                   size_t horizontal_count,
                                                   SnowChangedViewportList* out_changed_viewports);
-
-SnowError snow_viewport_get_grid_config(SnowRuntime runtime, SnowViewport viewport,
-                                        SnowGridConfig* out_config);
-
-SnowError snow_viewport_set_grid_config_ex(SnowRuntime runtime, SnowViewport viewport,
-                                           const SnowGridConfig* config,
-                                           SnowChangedViewportList* out_changed_viewports);
 
 SnowError snow_runtime_get_auto_filter_regions(SnowRuntime runtime, uint64_t* generation,
                                                uint8_t* identified, SnowAutoFilterBounds* bounds,
@@ -1750,8 +1645,6 @@ SnowError snow_runtime_get_history_state(SnowRuntime runtime, SnowHistoryState* 
 /* Runtime-only host edits share annotation undo ordering, but are not serialized. */
 SnowError snow_runtime_host_history_state(SnowRuntime runtime, int32_t direction,
                                           uint64_t* out_state);
-SnowError snow_runtime_commit_host_history_state(SnowRuntime runtime, uint64_t state,
-                                                 SnowChangedViewportList* out_changed_viewports);
 typedef enum SnowImageStripAxis {
     SNOW_IMAGE_STRIP_ROWS = 0,
     SNOW_IMAGE_STRIP_COLUMNS = 1
@@ -1796,10 +1689,6 @@ SnowError
 snow_runtime_clear_document_preserving_viewports(SnowRuntime runtime,
                                                  SnowChangedViewportList* out_changed_viewports);
 
-SnowError snow_runtime_restore_document_history_preserving_editor_styles(
-    SnowRuntime runtime, const uint8_t* bytes, size_t size,
-    SnowChangedViewportList* out_changed_viewports);
-
 SnowError
 snow_runtime_replace_history_with_text_layouts(SnowRuntime runtime, const uint8_t* bytes,
                                                size_t size, SnowTextLayoutMeasurer measure,
@@ -1811,13 +1700,6 @@ SnowError snow_runtime_redo_ex(SnowRuntime runtime, SnowChangedViewportList* out
 
 SnowError snow_viewport_get_style_toolbar_state(SnowRuntime runtime, SnowViewport viewport,
                                                 SnowStyleToolbarState* out_state);
-SnowError snow_viewport_get_style_toolbar_state_v2(SnowRuntime runtime, SnowViewport viewport,
-                                                   SnowStyleToolbarState* out_state,
-                                                   SnowSymbolType* out_symbol_type);
-SnowError snow_viewport_get_style_toolbar_state_v3(SnowRuntime runtime, SnowViewport viewport,
-                                                   SnowStyleToolbarState* out_state,
-                                                   SnowSymbolType* out_symbol_type, double* out_symbol_width);
-
 SnowError snow_viewport_get_serial_number_toolbar_state(SnowRuntime runtime, SnowViewport viewport,
                                                         SnowSerialNumberToolbarState* out_state);
 
@@ -1840,14 +1722,6 @@ SnowError snow_viewport_set_bracket_style_patch_ex(SnowRuntime runtime, SnowView
                                                    const SnowBracketStyle* style,
                                                    uint32_t properties,
                                                    SnowChangedViewportList* out_changed_viewports);
-SnowError snow_viewport_set_symbol_style_patch_ex(SnowRuntime runtime, SnowViewport viewport,
-                                                  const SnowBracketStyle* style,
-                                                  SnowSymbolType symbol_type, uint32_t properties,
-                                                  SnowChangedViewportList* out_changed_viewports);
-SnowError snow_viewport_set_symbol_style_patch_v2_ex(SnowRuntime runtime, SnowViewport viewport,
-                                                  const SnowBracketStyle* style,
-                                                  SnowSymbolType symbol_type, double symbol_width, uint32_t properties,
-                                                  SnowChangedViewportList* out_changed_viewports);
 SnowError snow_viewport_adjust_angle_value_ex(SnowRuntime runtime, SnowViewport viewport,
                                               double delta_radians,
                                               SnowChangedViewportList* out_changed_viewports);
@@ -1882,16 +1756,6 @@ SnowError snow_viewport_commit_watermark_config_ex(SnowRuntime runtime, SnowView
 SnowError snow_watermark_resolve_text(const SnowWatermarkConfig* config, uint8_t* out_text,
                                       uint16_t* out_text_len);
 
-SnowError
-snow_viewport_set_rectangle_shape_style_ex(SnowRuntime runtime, SnowViewport viewport,
-                                           const SnowRectangleShapeStyle* style,
-                                           SnowChangedViewportList* out_changed_viewports);
-
-SnowError snow_viewport_set_text_style_ex(SnowRuntime runtime, SnowViewport viewport,
-                                          const SnowTextStyle* style,
-                                          const SnowTextLayoutOverride* layouts,
-                                          uint32_t layout_count,
-                                          SnowChangedViewportList* out_changed_viewports);
 SnowError snow_viewport_patch_text_style_ex(SnowRuntime runtime, SnowViewport viewport,
                                             const SnowTextStyle* style, uint32_t properties,
                                             const SnowTextLayoutOverride* layouts,
@@ -1913,19 +1777,12 @@ SnowError
 snow_viewport_remember_draft_text_style_ex(SnowRuntime runtime, SnowViewport viewport,
                                            const SnowTextStyle* style, uint32_t properties,
                                            SnowChangedViewportList* out_changed_viewports);
-SnowError snow_viewport_set_text_creation_style_ex(SnowRuntime runtime, SnowViewport viewport,
-                                                   const SnowTextStyle* style, uint32_t properties,
-                                                   SnowChangedViewportList* out_changed_viewports);
 SnowError snow_viewport_set_serial_number_style_patch_ex(
     SnowRuntime runtime, SnowViewport viewport, const SnowSerialNumberStyle* style,
     uint32_t properties, SnowChangedViewportList* out_changed_viewports);
 SnowError snow_viewport_set_serial_number_style_ex(SnowRuntime runtime, SnowViewport viewport,
                                                    const SnowSerialNumberStyle* style,
                                                    SnowChangedViewportList* out_changed_viewports);
-
-SnowError snow_viewport_create_text(SnowRuntime runtime, SnowViewport viewport, double center_x,
-                                    double center_y, const char* text_utf8, uint32_t text_utf8_len,
-                                    double measured_width, double measured_height);
 
 SnowError snow_viewport_hit_text(SnowRuntime runtime, SnowViewport viewport, double canvas_x,
                                  double canvas_y, SnowElementId* out_id, uint8_t* out_hit);

@@ -1,8 +1,8 @@
 use snow_draw_engine::ViewportPatch;
 
 use crate::abi::convert::{
-    SnowOverlayPatchItem, SnowScenePatchItem, snow_arrow_path_commands_from_rust,
-    snow_dirty_rect_from_rust, snow_overlay_display_item_from_rust, snow_patch_info_from_rust,
+    SnowOverlayPatchItem, SnowScenePatchItem, snow_dirty_rect_from_rust,
+    snow_overlay_display_item_from_rust, snow_patch_info_from_rust,
     snow_scene_patch_item_from_rust, snow_spotlight_cutout_from_rust,
 };
 use crate::abi::types::*;
@@ -111,7 +111,7 @@ impl SnowPatchPayload {
                     for chunk in &range.insert_chunks {
                         let command_offset = path_geometry_commands.len() as u32;
                         path_geometry_commands
-                            .extend(snow_arrow_path_commands_from_rust(&chunk.commands));
+                            .extend(chunk.commands.iter().map(SnowArrowPathCommand::from));
                         path_geometry_chunks.push(SnowPathChunk {
                             stable_id: chunk.stable_id,
                             command_start: chunk.command_start,

@@ -10,7 +10,7 @@ workspace = true
 [dependencies]
 snow-draw-engine-core = { path = "../snow-draw-engine-core" }
 snow-draw-engine-document = { path = "../snow-draw-engine-document" }
-snow-draw-engine = { path = "../snow-draw-engine" }
+snow-draw-engine = { path = "../snow-draw-engine", default-features = false }
 
 [lib]
 crate-type = ["staticlib", "rlib"]

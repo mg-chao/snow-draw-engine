@@ -144,6 +144,7 @@ fn marker_in_items<'a>(items: impl IntoIterator<Item = &'a OverlayDisplayItem>) 
     })
 }
 
+#[cfg(feature = "retained")]
 #[test]
 fn free_draw_continuation_refreshes_retained_overlays_without_scene_work() {
     let mut e = Engine::default();
@@ -187,6 +188,38 @@ fn free_draw_continuation_refreshes_retained_overlays_without_scene_work() {
     assert_eq!(marker_in_items(released.overlays.as_deref().unwrap()), None);
     assert_eq!(released.scene_revision, idle.scene_revision);
     assert!(released.upserts.is_empty());
+}
+
+#[test]
+fn free_draw_continuation_updates_only_the_overlay_patch() {
+    let mut e = Engine::default();
+    let v = e.create_viewport(ViewportConfig::default()).unwrap();
+    e.set_viewport_surface_size(v, 800, 600).unwrap();
+    e.set_viewport_active_tool(v, ActiveTool::FreeDraw).unwrap();
+    let endpoint = Point::new(40.0, 0.0);
+    insert(
+        &mut e,
+        v,
+        stroke(&[Point::new(-40.0, 0.0), endpoint]),
+        ElementMeta::default(),
+    );
+    pointer_with_modifiers(
+        &mut e,
+        v,
+        PointerEventType::Move,
+        Point::new(47.0, 0.0),
+        Modifiers::default(),
+    );
+    assert_eq!(marker(&e, v), None);
+    for pressed in [true, false] {
+        let cursor = e.viewports[&v].composer.current_cursor();
+        key(&mut e, v, pressed);
+        let patch = e.acquire_patch(v, Some(cursor)).unwrap();
+        assert_eq!(marker(&e, v), pressed.then_some(endpoint));
+        assert_ne!(patch.overlay.revision, cursor.overlay_revision.0);
+        assert_eq!(patch.scene.revision, cursor.scene_revision.0);
+        assert!(patch.scene.ops.is_empty());
+    }
 }
 
 fn scene(e: &Engine, v: ViewportId) -> Vec<SceneDisplayItem> {

@@ -190,7 +190,10 @@ mod tests {
         unsafe {
             let mut runtime = std::ptr::null_mut();
             let mut viewport = std::ptr::null_mut();
-            assert_eq!(snow_runtime_create(&mut runtime), SnowError::Ok);
+            assert_eq!(
+                snow_runtime_create_with_config(std::ptr::null(), &mut runtime),
+                SnowError::Ok
+            );
             let config = SnowEngineConfig {
                 min_zoom: 0.1,
                 max_zoom: 8.0,
@@ -268,7 +271,10 @@ mod tests {
     fn annotation_ffi_applies_once_and_handles_invalid_pointers() {
         unsafe {
             let mut runtime = std::ptr::null_mut();
-            assert_eq!(snow_runtime_create(&mut runtime), SnowError::Ok);
+            assert_eq!(
+                snow_runtime_create_with_config(std::ptr::null(), &mut runtime),
+                SnowError::Ok
+            );
             assert_eq!(snow_runtime_has_document_content(runtime), 0);
             assert_eq!(snow_runtime_has_document_content(std::ptr::null_mut()), 1);
             let bytes =

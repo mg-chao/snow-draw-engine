@@ -2278,85 +2278,6 @@ impl Editor {
         Ok(None)
     }
 
-    pub fn set_rectangle_shape_style(
-        &mut self,
-        document: &DocumentModel,
-        style: RectangleShapeStyle,
-    ) -> Result<Option<EditorCommand>, ErrorCode> {
-        validate_rectangle_shape_style(style)?;
-        self.edit_creation_colors(ActiveTool::Shape, Some(style.stroke), Some(style.fill));
-        self.update_default_rectangle_style(style);
-
-        if !self.state.selection.is_empty() {
-            let history_undo_snapshot = self.capture_document_sync_snapshot(document);
-            let mut transaction = Transaction::new("update rectangle style");
-            let mut next_selection_elements = Vec::new();
-            let mut next_selection_arrows = Vec::new();
-
-            for id in self.state.selection.ids.iter().copied() {
-                if let Ok(current) = document.speech_bubble(id) {
-                    let mut bubble = current.clone();
-                    bubble.body = rectangle_with_style(&bubble.body, style);
-                    snow_draw_engine_document::speech_bubble_remove_swallowed_tails(&mut bubble);
-                    next_selection_elements.push(SelectionRectState {
-                        id,
-                        rect: snow_draw_engine_document::speech_bubble_body_proxy(&bubble),
-                    });
-                    if bubble != *current {
-                        transaction.update_speech_bubble(id, bubble);
-                    }
-                    continue;
-                }
-                if let Ok(current_rect) = document.rectangle(id) {
-                    let updated_rect = if current_rect.is_spotlight() {
-                        *current_rect
-                    } else {
-                        rectangle_with_style(current_rect, style)
-                    };
-                    next_selection_elements.push(SelectionRectState {
-                        id,
-                        rect: updated_rect,
-                    });
-                    if *current_rect != updated_rect {
-                        transaction.update_rectangle(id, updated_rect);
-                    }
-                    continue;
-                }
-
-                if let Ok(current_arrow) = document.arrow(id) {
-                    next_selection_arrows.push(SelectionArrowState {
-                        id,
-                        arrow: current_arrow.clone(),
-                    });
-                    continue;
-                }
-
-                if let Some(rect) = document.element_rect_proxy(id) {
-                    next_selection_elements.push(SelectionRectState { id, rect });
-                }
-            }
-
-            if transaction.is_empty() {
-                return Ok(None);
-            }
-
-            self.state.selection.elements = next_selection_elements;
-            self.state.selection.arrows = next_selection_arrows;
-            self.state.selection.bounds = selection_bounds_from_selection(
-                &self.state.selection.elements,
-                &self.state.selection.arrows,
-            );
-            return Ok(Some(EditorCommand::ApplyTransaction(
-                ApplyTransactionCommand::with_history_undo_snapshot(
-                    transaction,
-                    history_undo_snapshot,
-                ),
-            )));
-        }
-
-        Ok(None)
-    }
-
     pub fn set_text_creation_style(
         &mut self,
         style: TextStyle,
@@ -4529,7 +4450,7 @@ mod tests {
 
         assert_eq!(
             editor.style_toolbar_source(&document),
-            StyleToolbarSource::SelectedFilter
+            StyleToolbarSource::SelectedRectangleFilter
         );
         assert_eq!(
             editor.filter_style_mixed(&document),

@@ -23,29 +23,6 @@ pub unsafe extern "C" fn snow_runtime_host_history_state(
 }
 
 /// # Safety
-/// `runtime` must be live; `out_changed_viewports` must be writable.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn snow_runtime_commit_host_history_state(
-    runtime: SnowRuntime,
-    state: u64,
-    out_changed_viewports: *mut SnowChangedViewportList,
-) -> SnowError {
-    ffi_error(|| {
-        if out_changed_viewports.is_null() {
-            return SnowError::InvalidArgument;
-        }
-        ffi_status(with_runtime_impl_mut(runtime, |runtime| {
-            let result = runtime
-                .runtime
-                .commit_host_history_state(state)
-                .map_err(SnowError::from)?;
-            write_changed_viewports(out_changed_viewports, result.changed_viewports);
-            Ok(())
-        }))
-    })
-}
-
-/// # Safety
 /// `runtime` must be live, `edit` readable and `out_changed_viewports` writable.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn snow_runtime_commit_host_strip_edit(
@@ -106,7 +83,7 @@ pub unsafe extern "C" fn snow_runtime_travel_host_strip_history(
 }
 
 /// # Safety
-/// If `runtime` is non-null, it must be a live handle returned by `snow_runtime_create`.
+/// If `runtime` is non-null, it must be a live handle returned by this library.
 /// `out_state` must be valid for writes of one `SnowHistoryState` value.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn snow_runtime_get_history_state(
@@ -126,7 +103,7 @@ pub unsafe extern "C" fn snow_runtime_get_history_state(
 }
 
 /// # Safety
-/// If `runtime` is non-null, it must be a live handle returned by `snow_runtime_create`.
+/// If `runtime` is non-null, it must be a live handle returned by this library.
 /// `out_changed_viewports` must be valid for writes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn snow_runtime_clear_document_preserving_viewports(
@@ -150,29 +127,7 @@ pub unsafe extern "C" fn snow_runtime_clear_document_preserving_viewports(
 }
 
 /// # Safety
-/// If `runtime` is non-null, it must be a live handle returned by `snow_runtime_create`.
-/// `bytes` must point to `size` readable bytes containing a serialized document history.
-/// `out_changed_viewports` must be valid for writes.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn snow_runtime_restore_document_history_preserving_editor_styles(
-    runtime: SnowRuntime,
-    bytes: *const u8,
-    size: usize,
-    out_changed_viewports: *mut SnowChangedViewportList,
-) -> SnowError {
-    unsafe {
-        snow_runtime_replace_history_with_text_layouts(
-            runtime,
-            bytes,
-            size,
-            None,
-            out_changed_viewports,
-        )
-    }
-}
-
-/// # Safety
-/// As for `snow_runtime_restore_document_history_preserving_editor_styles`. The
+/// The runtime must be live, the history bytes readable and the output writable. The
 /// optional callback must consume the borrowed text and write the measurement synchronously.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn snow_runtime_replace_history_with_text_layouts(
@@ -208,7 +163,7 @@ pub unsafe extern "C" fn snow_runtime_replace_history_with_text_layouts(
 }
 
 /// # Safety
-/// If `runtime` is non-null, it must be a live handle returned by `snow_runtime_create`.
+/// If `runtime` is non-null, it must be a live handle returned by this library.
 /// `out_changed_viewports` must be valid for writes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn snow_runtime_undo_ex(
@@ -232,7 +187,7 @@ pub unsafe extern "C" fn snow_runtime_undo_ex(
 }
 
 /// # Safety
-/// If `runtime` is non-null, it must be a live handle returned by `snow_runtime_create`.
+/// If `runtime` is non-null, it must be a live handle returned by this library.
 /// `out_changed_viewports` must be valid for writes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn snow_runtime_redo_ex(
@@ -261,10 +216,13 @@ mod tests {
     use crate::*;
 
     #[test]
-    fn host_history_ffi_is_ordered_and_rejects_invalid_arguments() {
+    fn host_history_ffi_rejects_invalid_arguments() {
         unsafe {
             let mut runtime = std::ptr::null_mut();
-            assert_eq!(snow_runtime_create(&mut runtime), SnowError::Ok);
+            assert_eq!(
+                snow_runtime_create_with_config(std::ptr::null(), &mut runtime),
+                SnowError::Ok
+            );
             let mut state = 99;
             let mut changed = std::ptr::null_mut();
             assert_eq!(
@@ -281,42 +239,9 @@ mod tests {
                 SnowError::InvalidArgument
             );
             assert_eq!(
-                snow_runtime_commit_host_history_state(runtime, 1, std::ptr::null_mut()),
+                snow_runtime_commit_host_strip_edit(runtime, 1, std::ptr::null(), &mut changed),
                 SnowError::InvalidArgument
             );
-            assert_eq!(
-                snow_runtime_commit_host_history_state(runtime, 1, &mut changed),
-                SnowError::Ok
-            );
-            snow_changed_viewports_destroy(changed);
-            assert_eq!(
-                snow_runtime_host_history_state(runtime, 0, &mut state),
-                SnowError::Ok
-            );
-            assert_eq!(state, 1);
-            assert_eq!(
-                snow_runtime_commit_host_history_state(runtime, 1, &mut changed),
-                SnowError::InvalidArgument
-            );
-            assert_eq!(snow_runtime_undo_ex(runtime, &mut changed), SnowError::Ok);
-            snow_changed_viewports_destroy(changed);
-            assert_eq!(
-                snow_runtime_host_history_state(runtime, 0, &mut state),
-                SnowError::Ok
-            );
-            assert_eq!(state, 0);
-            assert_eq!(
-                snow_runtime_host_history_state(runtime, 1, &mut state),
-                SnowError::Ok
-            );
-            assert_eq!(state, 1);
-            assert_eq!(snow_runtime_redo_ex(runtime, &mut changed), SnowError::Ok);
-            snow_changed_viewports_destroy(changed);
-            assert_eq!(
-                snow_runtime_host_history_state(runtime, 0, &mut state),
-                SnowError::Ok
-            );
-            assert_eq!(state, 1);
             snow_runtime_destroy(runtime);
         }
     }
@@ -325,7 +250,10 @@ mod tests {
     fn host_strip_ffi_requires_a_prepared_raster_transition() {
         unsafe {
             let mut runtime = std::ptr::null_mut();
-            assert_eq!(snow_runtime_create(&mut runtime), SnowError::Ok);
+            assert_eq!(
+                snow_runtime_create_with_config(std::ptr::null(), &mut runtime),
+                SnowError::Ok
+            );
             let mut changed = std::ptr::null_mut();
             let mut strip = SnowImageStripEdit {
                 axis: 2,
@@ -356,11 +284,25 @@ mod tests {
             strip.offset = 4.0;
             strip.axis = 0;
             assert_eq!(
+                snow_runtime_commit_host_strip_edit(runtime, 1, &strip, std::ptr::null_mut()),
+                SnowError::InvalidArgument
+            );
+            assert_eq!(
                 snow_runtime_commit_host_strip_edit(runtime, 1, &strip, &mut changed),
                 SnowError::Ok
             );
             snow_changed_viewports_destroy(changed);
             changed = std::ptr::null_mut();
+            assert_eq!(
+                snow_runtime_commit_host_strip_edit(runtime, 1, &strip, &mut changed),
+                SnowError::InvalidArgument
+            );
+            let mut state = 0;
+            assert_eq!(
+                snow_runtime_host_history_state(runtime, 0, &mut state),
+                SnowError::Ok
+            );
+            assert_eq!(state, 1);
             assert_eq!(
                 snow_runtime_undo_ex(runtime, &mut changed),
                 SnowError::InvalidState
@@ -379,6 +321,16 @@ mod tests {
                 SnowError::Ok
             );
             snow_changed_viewports_destroy(changed);
+            assert_eq!(
+                snow_runtime_host_history_state(runtime, 0, &mut state),
+                SnowError::Ok
+            );
+            assert_eq!(state, 0);
+            assert_eq!(
+                snow_runtime_host_history_state(runtime, 1, &mut state),
+                SnowError::Ok
+            );
+            assert_eq!(state, 1);
             assert_eq!(
                 snow_runtime_travel_host_strip_history(runtime, 1, 1, &mut changed),
                 SnowError::Ok

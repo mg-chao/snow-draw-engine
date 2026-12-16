@@ -24,14 +24,6 @@ pub struct SnowArrowTextLayoutRequest {
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct SnowArrowTextLayoutResult {
-    pub text_id: SnowElementId,
-    pub key: u64,
-    pub size: SnowTextLayoutSize,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct SnowArrowTextLayoutMetrics {
     pub text_id: SnowElementId,
     pub key: u64,

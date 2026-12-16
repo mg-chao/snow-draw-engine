@@ -453,8 +453,8 @@ pub struct ArrowDisplayItem {
     pub label_bounds: Option<snow_draw_engine_core::DrawRect>,
     pub bound_text_overlay: bool,
     pub points: Vec<[f64; 2]>,
-    // Legacy fallback commands. Chunked free-draw previews keep only `geometry`
-    // rather than copying the complete stroke for every input batch.
+    /// GPUI can supply flat commands for items without geometry. Engine-created
+    /// items keep their commands in the geometry chunks only.
     pub path_commands: Vec<ArrowPathCommand>,
     pub geometry: Arc<PathGeometry>,
     pub arrow_type: ArrowType,

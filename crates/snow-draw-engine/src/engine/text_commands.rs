@@ -258,20 +258,6 @@ impl Engine {
         )))
     }
 
-    pub fn set_viewport_text_style(
-        &mut self,
-        id: ViewportId,
-        style: TextStyle,
-        layouts: &[TextLayoutOverride],
-    ) -> Result<MutationResult, ErrorCode> {
-        self.set_viewport_text_style_patch(
-            id,
-            style,
-            snow_draw_engine_editor::TEXT_STYLE_ALL_PROPERTIES,
-            layouts,
-        )
-    }
-
     pub fn set_viewport_text_style_patch(
         &mut self,
         id: ViewportId,
@@ -336,23 +322,26 @@ impl Engine {
         }
     }
 
-    pub fn create_text_with_viewport_changes(
+    #[cfg(test)]
+    pub(crate) fn create_text_with_viewport_changes(
         &mut self,
         source_viewport_id: ViewportId,
         center: snow_draw_engine_core::Point<f64>,
         text_content: impl Into<String>,
         layout: TextLayoutSize,
     ) -> Result<MutationResult, ErrorCode> {
-        self.ensure_viewport(source_viewport_id)?;
-        let before = self.editor.snapshot();
-        let command =
-            self.editor
-                .queue_create_text_element(&self.model, center, text_content, layout)?;
-        if let Some(command) = command {
-            self.apply_editor_command(source_viewport_id, command)
-        } else {
-            self.refresh_after_session_mutation(before)
-        }
+        self.commit_text_draft_with_viewport_changes(
+            source_viewport_id,
+            TextDraftCommit::new(
+                crate::TextCommitTarget::New,
+                center,
+                text_content,
+                layout,
+                self.text_creation_style(crate::TextCreationScenario::Standalone),
+                true,
+                false,
+            ),
+        )
     }
 
     pub fn hit_text_at(
@@ -559,14 +548,6 @@ impl Engine {
         Ok(self.editor.take_new_text_draft_request())
     }
 
-    pub fn serial_number_label_layout_request(
-        &self,
-        viewport: ViewportId,
-    ) -> Result<Option<snow_draw_engine_editor::SerialNumberLabelLayoutRequest>, ErrorCode> {
-        self.ensure_viewport(viewport)?;
-        Ok(self.editor.serial_number_label_layout_request(&self.model))
-    }
-
     pub fn bound_label_layout_request(
         &self,
         viewport: ViewportId,
@@ -585,19 +566,6 @@ impl Engine {
         let before = self.editor.snapshot();
         self.editor
             .apply_bound_label_layout(&self.model, text_id, layout)?;
-        self.refresh_after_session_mutation(before)
-    }
-
-    pub fn apply_serial_number_label_layout(
-        &mut self,
-        viewport: ViewportId,
-        text_id: ElementId,
-        layout: TextLayoutSize,
-    ) -> Result<MutationResult, ErrorCode> {
-        self.ensure_viewport(viewport)?;
-        let before = self.editor.snapshot();
-        self.editor
-            .apply_serial_number_label_layout(&self.model, text_id, layout)?;
         self.refresh_after_session_mutation(before)
     }
 
@@ -711,7 +679,8 @@ mod emphasis_tests {
 }
 
 impl Engine {
-    pub fn speech_bubble_text_request_build_count(&self) -> u64 {
+    #[cfg(test)]
+    pub(crate) fn speech_bubble_text_request_build_count(&self) -> u64 {
         self.editor.speech_bubble_text_request_build_count()
     }
     pub fn speech_bubble_text_count(&self) -> usize {

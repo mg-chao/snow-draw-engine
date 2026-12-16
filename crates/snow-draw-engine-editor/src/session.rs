@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use snow_draw_engine_core::{EngineConfig, ErrorCode, GridConfig, Point, SnapConfig};
+use snow_draw_engine_core::{EngineConfig, ErrorCode, Point, SnapConfig};
 use snow_draw_engine_document::{
     ElementId, HighlightShape, SerialNumberNumericType, TextLayoutSize,
 };
@@ -219,13 +219,6 @@ impl EditorSession {
         self.editor.take_new_text_draft_request()
     }
 
-    pub fn serial_number_label_layout_request(
-        &self,
-        document: &DocumentModel,
-    ) -> Option<crate::SerialNumberLabelLayoutRequest> {
-        self.editor.serial_number_label_layout_request(document)
-    }
-
     pub fn bound_label_layout_request(
         &self,
         document: &DocumentModel,
@@ -241,16 +234,6 @@ impl EditorSession {
     ) -> Result<bool, ErrorCode> {
         self.editor
             .apply_bound_label_layout(document, text_id, layout)
-    }
-
-    pub fn apply_serial_number_label_layout(
-        &mut self,
-        document: &DocumentModel,
-        text_id: ElementId,
-        layout: TextLayoutSize,
-    ) -> Result<bool, ErrorCode> {
-        self.editor
-            .apply_serial_number_label_layout(document, text_id, layout)
     }
 
     pub fn arrow_text_layout_requests(
@@ -506,18 +489,6 @@ impl EditorSession {
 
     pub fn set_quick_selection_disabled_tools(&mut self, tools: u64) {
         self.editor.set_quick_selection_disabled_tools(tools);
-    }
-
-    pub fn set_snap_config(&mut self, snap: SnapConfig) -> Result<(), ErrorCode> {
-        self.editor.set_snap_config(snap)
-    }
-
-    pub fn grid_config(&self) -> GridConfig {
-        self.editor.grid_config()
-    }
-
-    pub fn set_grid_config(&mut self, grid: GridConfig) -> Result<(), ErrorCode> {
-        self.editor.set_grid_config(grid)
     }
 
     pub fn active_tool(&self) -> ActiveTool {
@@ -828,14 +799,6 @@ impl EditorSession {
         self.editor.set_shape_style_patch(document, patch)
     }
 
-    pub fn set_rectangle_shape_style(
-        &mut self,
-        document: &DocumentModel,
-        style: RectangleShapeStyle,
-    ) -> Result<Option<EditorCommand>, ErrorCode> {
-        self.editor.set_rectangle_shape_style(document, style)
-    }
-
     pub fn set_text_creation_style(
         &mut self,
         style: TextStyle,
@@ -958,28 +921,6 @@ impl EditorSession {
         id: ElementId,
     ) -> Result<(), ErrorCode> {
         self.editor.select_element(document, id)
-    }
-
-    pub fn queue_create_text_element(
-        &mut self,
-        document: &DocumentModel,
-        center: Point<f64>,
-        text_content: impl Into<String>,
-        layout: TextLayoutSize,
-    ) -> Result<Option<EditorCommand>, ErrorCode> {
-        self.editor
-            .queue_create_text_element(document, center, text_content, layout)
-    }
-
-    pub fn update_text_element(
-        &mut self,
-        document: &DocumentModel,
-        id: ElementId,
-        text_content: impl Into<String>,
-        layout: TextLayoutSize,
-    ) -> Result<Option<EditorCommand>, ErrorCode> {
-        self.editor
-            .update_text_element(document, id, text_content, layout)
     }
 
     pub fn commit_text_draft(

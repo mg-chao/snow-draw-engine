@@ -3,8 +3,8 @@ use std::collections::{HashMap, HashSet};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::{
-    ApplyResult, ArrowData, ChangeSet, DocumentDelta, ElementChangeSnapshot, FreeDrawData,
-    Operation, Transaction, arrow_bounds, arrow_hit_test, arrow_is_degenerate,
+    ApplyResult, ArrowData, DocumentDelta, ElementChangeSnapshot, FreeDrawData, Operation,
+    Transaction, arrow_bounds, arrow_hit_test, arrow_is_degenerate,
     document_geometry::{
         element_visible_bounds, filter_bounds, filter_rect_proxy, pen_filter_bounds,
         pen_filter_rect_proxy, rectangle_hit_test, serial_number_hit_test,
@@ -2238,7 +2238,7 @@ impl Document {
     fn apply_operation(
         &mut self,
         operation: &Operation,
-        changes: &mut ChangeSet,
+        changes: &mut DocumentDelta,
         host_strip: bool,
     ) -> Result<Operation, ErrorCode> {
         let mut normalized;

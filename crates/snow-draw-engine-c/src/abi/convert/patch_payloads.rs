@@ -14,6 +14,15 @@ use super::{
     snow_text_vertical_align_from_rust, watermark_horizontal_align_from_rust,
 };
 
+fn path_commands(geometry: &snow_draw_engine_core::PathGeometry) -> Box<[SnowArrowPathCommand]> {
+    geometry
+        .chunks
+        .iter()
+        .flat_map(|chunk| chunk.commands.iter())
+        .map(SnowArrowPathCommand::from)
+        .collect()
+}
+
 fn slice_ptr_or_null<T>(value: &[T]) -> *const T {
     if value.is_empty() {
         std::ptr::null()
@@ -195,8 +204,7 @@ pub(crate) fn snow_scene_display_item_from_rust(
         converted.view.arrow_stroke_style = snow_stroke_style_from_rust(item.path.stroke_style);
         encode_bound_text_id(&mut converted.view, item.path.bound_text_id);
         if !omit_path_commands {
-            converted.arrow_path_commands =
-                snow_arrow_path_commands_from_rust(&item.path.path_commands).into_boxed_slice();
+            converted.arrow_path_commands = path_commands(&item.path.geometry);
             converted.view.arrow_path_command_count = converted.arrow_path_commands.len() as u32;
         }
         converted.refresh_pointers();
@@ -367,8 +375,7 @@ pub(crate) fn snow_scene_display_item_from_rust(
             if !omit_path_commands
                 || item.arrow_shaft_type == snow_draw_engine_core::arrow::ArrowShaftType::Tapered
             {
-                converted.arrow_path_commands =
-                    snow_arrow_path_commands_from_rust(&item.path_commands).into_boxed_slice();
+                converted.arrow_path_commands = path_commands(&item.geometry);
                 out.arrow_path_command_count = converted.arrow_path_commands.len() as u32;
             }
             converted.arrowhead_primitives =
@@ -806,12 +813,17 @@ mod tests {
     fn tapered_arrow_keeps_contours_when_path_chunks_are_exported() {
         let mut arrow = snow_draw_engine::ArrowDisplayItem::default();
         arrow.arrow_shaft_type = snow_draw_engine_core::arrow::ArrowShaftType::Tapered;
-        arrow.path_commands = vec![
-            ArrowPathCommand::MoveTo { point: [0.0, 0.0] },
-            ArrowPathCommand::LineTo {
-                point: [100.0, 5.0],
-            },
-        ];
+        arrow.geometry = snow_draw_engine_core::PathGeometry::from_commands(
+            0,
+            vec![
+                ArrowPathCommand::MoveTo { point: [0.0, 0.0] },
+                ArrowPathCommand::LineTo {
+                    point: [100.0, 5.0],
+                },
+            ],
+            false,
+        )
+        .into();
         let item = snow_scene_display_item_from_rust(&SceneDisplayItem::Arrow(arrow), true, true);
         assert_eq!(item.view.arrow_shaft_type, SnowArrowShaftType::Tapered);
         assert_eq!(item.view.arrow_path_command_count, 2);
@@ -968,27 +980,40 @@ mod tests {
             fill_mode: ArrowheadDisplayFillMode::Stroke,
             dash_mode: ArrowheadDisplayDashMode::Inherit,
         };
-        let item = snow_scene_display_item_from_rust(
-            &SceneDisplayItem::Arrow(ArrowDisplayItem {
-                points: vec![[6.0, 7.0]; 65],
-                path_commands: vec![ArrowPathCommand::MoveTo { point: [8.0, 9.0] }; 129],
-                arrowhead_primitives: vec![primitive; 17],
-                fill: snow_draw_engine::ColorRgba8 {
-                    r: 10,
-                    g: 20,
-                    b: 30,
-                    a: 40,
-                },
-                fill_style: snow_draw_engine::DisplayFillStyle::CrossLine,
-                is_free_draw: true,
-                ..ArrowDisplayItem::default()
-            }),
-            false,
-            false,
-        );
+        let arrow = SceneDisplayItem::Arrow(ArrowDisplayItem {
+            points: vec![[6.0, 7.0]; 65],
+            geometry: snow_draw_engine_core::PathGeometry::from_commands(
+                0,
+                (0..129)
+                    .map(|i| ArrowPathCommand::LineTo {
+                        point: [f64::from(i), 9.0],
+                    })
+                    .collect(),
+                false,
+            )
+            .into(),
+            arrowhead_primitives: vec![primitive; 17],
+            fill: snow_draw_engine::ColorRgba8 {
+                r: 10,
+                g: 20,
+                b: 30,
+                a: 40,
+            },
+            fill_style: snow_draw_engine::DisplayFillStyle::CrossLine,
+            is_free_draw: true,
+            ..ArrowDisplayItem::default()
+        });
+        let chunked = snow_scene_display_item_from_rust(&arrow, false, true);
+        assert_eq!(chunked.view.arrow_path_command_count, 0);
+        assert!(chunked.view.arrow_path_commands.is_null());
+
+        let item = snow_scene_display_item_from_rust(&arrow, false, false);
 
         assert_eq!(item.view.arrow_point_count, 65);
         assert_eq!(item.view.arrow_path_command_count, 129);
+        for (index, command) in item.arrow_path_commands.iter().enumerate() {
+            assert_eq!(command.point.x, index as f64);
+        }
         assert_eq!(item.view.arrowhead_primitive_count, 17);
         assert_eq!(
             item.view.fill,

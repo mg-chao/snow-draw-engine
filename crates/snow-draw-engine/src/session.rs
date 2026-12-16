@@ -220,7 +220,8 @@ impl Engine {
         Self::from_serialized_document_history_with_config(bytes, RuntimeEngineConfig::default())
     }
 
-    pub fn from_serialized_document_history_with_config(
+    #[cfg(test)]
+    pub(crate) fn from_serialized_document_history_with_config(
         bytes: &[u8],
         config: RuntimeEngineConfig,
     ) -> Result<Self, ErrorCode> {
@@ -253,13 +254,6 @@ impl Engine {
         Ok(engine)
     }
 
-    pub fn restore_document_history_preserving_editor_styles(
-        &mut self,
-        bytes: &[u8],
-    ) -> Result<crate::MutationResult, ErrorCode> {
-        self.replace_history_with_text_layouts(bytes, None)
-    }
-
     pub fn replace_history_with_text_layouts(
         &mut self,
         bytes: &[u8],
@@ -276,6 +270,7 @@ impl Engine {
             .advance_serial_number_counters_for_insertions(&self.model, self.model.paint_order());
         self.scene_cache = Default::default();
         self.scene_cache.sync(&self.model, None);
+        #[cfg(feature = "retained")]
         self.invalidate_retained_viewports();
         self.refresh_all_viewports()
     }
@@ -467,9 +462,12 @@ mod tests {
         engine.editor.set_active_tool(ActiveTool::Shape).unwrap();
         engine
             .editor
-            .set_grid_config(snow_draw_engine_core::GridConfig {
-                enabled: true,
-                size: 12.0,
+            .set_config(snow_draw_engine_core::EngineConfig {
+                grid: snow_draw_engine_core::GridConfig {
+                    enabled: true,
+                    size: 12.0,
+                },
+                ..engine.editor.config()
             })
             .unwrap();
         engine.commit_host_history_state(42).unwrap();
@@ -1085,7 +1083,7 @@ mod tests {
             .unwrap();
 
         target
-            .restore_document_history_preserving_editor_styles(&history)
+            .replace_history_with_text_layouts(&history, None)
             .unwrap();
 
         assert_eq!(

@@ -157,7 +157,7 @@ fn speech_bubble_scene_tail_edits_publish_closed_geometry_and_complete_damage() 
             panic!("bubble display")
         };
         assert!(item.path.geometry.closed);
-        assert!(item.path.path_commands.len() > 4);
+        assert!(item.path.geometry.flattened_commands().len() > 4);
     }
 }
 #[test]

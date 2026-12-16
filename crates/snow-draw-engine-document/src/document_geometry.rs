@@ -342,18 +342,6 @@ pub fn text_with_pinned_alignment_layout(
     Ok(updated)
 }
 
-/// Stores only the painted ink of a host measurement, for fixed-width elements
-/// that keep their configured wrap rectangle (creation from style defaults).
-pub fn text_with_measured_ink(
-    text: &TextData,
-    layout: TextLayoutSize,
-) -> Result<TextData, ErrorCode> {
-    let layout = validate_text_layout_size(layout)?;
-    let mut updated = text.clone();
-    updated.layout = updated.layout.with_ink(layout.ink());
-    Ok(updated)
-}
-
 /// Re-fits a fixed-width element to a re-measured layout: the wrap width
 /// stays, the measured height and ink box replace the stored ones, and the
 /// center follows the vertical growth so the painted top edge holds still.
@@ -384,23 +372,6 @@ pub fn text_with_auto_resize_layout(
         validate_text_layout_size(layout)?;
         Ok(text.clone())
     }
-}
-
-pub fn text_with_content_and_layout(
-    text: &TextData,
-    content: impl Into<String>,
-    layout: TextLayoutSize,
-) -> Result<TextData, ErrorCode> {
-    let mut updated = if text.auto_resize {
-        text_with_auto_resize_layout(text, layout)?
-    } else {
-        // Fixed-width text keeps its wrap rectangle; the re-measured height
-        // and ink box still apply, otherwise the stored rectangle would no
-        // longer describe what the frame paints.
-        text_with_wrapped_layout(text, layout)?
-    };
-    updated.text = content.into();
-    Ok(updated)
 }
 
 pub fn serial_number_bound_text_rect(
@@ -2392,7 +2363,7 @@ mod tests {
             Err(ErrorCode::InvalidArgument)
         );
         assert_eq!(
-            text_with_measured_ink(&text, TextLayoutSize::new(f64::NAN, 10.0)),
+            text_with_wrapped_layout(&text, TextLayoutSize::new(f64::NAN, 10.0)),
             Err(ErrorCode::InvalidArgument)
         );
     }
@@ -2416,24 +2387,6 @@ mod tests {
     }
 
     #[test]
-    fn measured_ink_keeps_the_configured_wrap_rectangle() {
-        let text = TextData {
-            auto_resize: false,
-            layout: TextLayoutSize::with_content(160.0, 40.0, 120.0, 40.0),
-            ..TextData::default()
-        };
-        let updated =
-            text_with_measured_ink(&text, TextLayoutSize::with_content(90.0, 40.0, 84.0, 40.0))
-                .unwrap();
-        assert_eq!(
-            (updated.width(), updated.height()),
-            (160.0, 40.0),
-            "fixed-width creation keeps the configured rectangle"
-        );
-        assert_eq!(updated.layout.ink(), InkBox::new(84.0, 40.0));
-    }
-
-    #[test]
     fn wrapped_layout_keeps_width_refits_height_and_ink_and_holds_the_top_edge() {
         let text = TextData {
             auto_resize: false,
@@ -2449,24 +2402,6 @@ mod tests {
         assert_eq!(updated.layout.ink(), InkBox::new(88.0, 60.0));
         // The center follows half the growth so the top edge holds still.
         assert_eq!(updated.center, Point::new(50.0, 80.0));
-    }
-
-    #[test]
-    fn fixed_width_text_layout_still_refits_ink() {
-        let text = TextData {
-            auto_resize: false,
-            layout: TextLayoutSize::with_content(120.0, 40.0, 100.0, 40.0),
-            ..TextData::default()
-        };
-        let updated = text_with_content_and_layout(
-            &text,
-            "wrapped note",
-            TextLayoutSize::with_content(120.0, 60.0, 88.0, 60.0),
-        )
-        .unwrap();
-        assert_eq!(updated.width(), 120.0, "wrap rectangle must stay fixed");
-        assert_eq!(updated.height(), 60.0);
-        assert_eq!(updated.layout.ink(), InkBox::new(88.0, 60.0));
     }
 
     #[test]

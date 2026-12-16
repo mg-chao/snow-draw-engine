@@ -5,16 +5,17 @@ use super::types::*;
 use std::mem::{align_of, offset_of, size_of};
 
 #[test]
-fn arrow_outline_styles_match_published_layout() {
+fn shape_and_symbol_styles_match_qt_layout() {
     assert_eq!(size_of::<SnowShapeStyle>(), 120);
     assert_eq!(align_of::<SnowShapeStyle>(), 8);
     assert_eq!(offset_of!(SnowShapeStyle, arrow_outline_color), 108);
     assert_eq!(offset_of!(SnowShapeStyle, arrow_outline_width), 112);
 
-    assert_eq!(size_of::<SnowArrowStyle>(), 64);
-    assert_eq!(align_of::<SnowArrowStyle>(), 8);
-    assert_eq!(offset_of!(SnowArrowStyle, arrow_outline_color), 52);
-    assert_eq!(offset_of!(SnowArrowStyle, arrow_outline_width), 56);
+    assert_eq!(size_of::<SnowBracketStyle>(), 24);
+    assert_eq!(align_of::<SnowBracketStyle>(), 8);
+    assert_eq!(offset_of!(SnowBracketStyle, symbol_type), 4);
+    assert_eq!(offset_of!(SnowBracketStyle, stroke_width), 8);
+    assert_eq!(offset_of!(SnowBracketStyle, symbol_width), 16);
 }
 
 #[test]

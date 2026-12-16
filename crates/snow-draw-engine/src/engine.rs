@@ -1,15 +1,17 @@
 use std::collections::{BTreeSet, HashMap};
 
 use crate::history::HistoryStore;
-use snow_draw_engine_core::{
-    Camera, EngineConfig as ViewEngineConfig, ErrorCode, GridConfig, Point, SnapConfig,
-};
+use snow_draw_engine_core::{Camera, EngineConfig as ViewEngineConfig, ErrorCode, Point};
+#[cfg(test)]
+use snow_draw_engine_core::{GridConfig, SnapConfig};
 use snow_draw_engine_display::{PatchCursor, ViewportPatch};
 use snow_draw_engine_document::{ElementId, SpotlightConfig, WatermarkConfig};
+#[cfg(test)]
+use snow_draw_engine_editor::RectangleShapeStyle;
 use snow_draw_engine_editor::{
     ActiveTool, ApplyTransactionCommand, DocumentSyncSnapshot, EditorCommand, EditorSession,
     EditorSessionSnapshot, EditorStyleDefaults, EditorViewportState, FilterStyle, HistoryState,
-    RectangleShapeStyle, SerialNumberToolbarState, ShapeStylePatch, StyleToolbarState, TextStyle,
+    SerialNumberToolbarState, ShapeStylePatch, StyleToolbarState, TextStyle,
 };
 use snow_draw_engine_interaction::{InputEvent, InteractionOutput};
 use snow_draw_engine_model::DocumentModel;
@@ -51,7 +53,7 @@ mod magnifier_tests;
 mod mutations;
 #[cfg(test)]
 mod pen_highlight_angle_tests;
-#[cfg(test)]
+#[cfg(all(test, feature = "retained"))]
 mod retained_tests;
 #[cfg(test)]
 mod rounded_diamond_tests;
@@ -102,10 +104,11 @@ pub struct InputUpdate {
     pub changed_viewports: Vec<ViewportId>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 struct ViewportSlot {
     view: EditorViewportState,
     composer: ViewportComposer,
+    #[cfg(feature = "retained")]
     retained: Option<std::cell::RefCell<snow_draw_engine_scene::RetainedSceneComposer>>,
 }
 
@@ -157,7 +160,8 @@ impl Engine {
         self.editor.confirm_pending_drag(&self.model, pointer_id)
     }
 
-    pub fn has_active_interaction(&self) -> bool {
+    #[cfg(test)]
+    pub(crate) fn has_active_interaction(&self) -> bool {
         self.editor.has_active_interaction()
     }
 
@@ -200,7 +204,8 @@ impl Engine {
         Ok(engine)
     }
 
-    pub fn style_defaults(&self) -> &StyleDefaults {
+    #[cfg(test)]
+    pub(crate) fn style_defaults(&self) -> &StyleDefaults {
         &self.config.style_defaults
     }
 
@@ -232,6 +237,7 @@ impl Engine {
         self.scene_cache.sync(&self.model, None);
         for slot in self.viewports.values_mut() {
             slot.composer.reset_document_retained_state();
+            #[cfg(feature = "retained")]
             if let Some(retained) = &mut slot.retained {
                 retained.get_mut().invalidate_document();
             }
@@ -257,11 +263,8 @@ impl Engine {
                         ViewportSlot {
                             view: slot.view,
                             composer: ViewportComposer::new(),
-                            retained: slot.retained.as_ref().map(|_| {
-                                std::cell::RefCell::new(
-                                    snow_draw_engine_scene::RetainedSceneComposer::new(),
-                                )
-                            }),
+                            #[cfg(feature = "retained")]
+                            retained: slot.retained.as_ref().map(|_| Default::default()),
                         },
                     )
                 })
@@ -363,35 +366,39 @@ impl Engine {
         self.refresh_all_viewports()
     }
 
-    pub fn viewport_snap_config(&self, id: ViewportId) -> Result<SnapConfig, ErrorCode> {
+    #[cfg(test)]
+    pub(crate) fn viewport_snap_config(&self, id: ViewportId) -> Result<SnapConfig, ErrorCode> {
         self.ensure_viewport(id)?;
         Ok(self.editor.snap_config())
     }
 
-    pub fn set_viewport_snap_config(
+    #[cfg(test)]
+    pub(crate) fn set_viewport_snap_config(
         &mut self,
         id: ViewportId,
         snap: SnapConfig,
     ) -> Result<MutationResult, ErrorCode> {
         self.ensure_viewport(id)?;
         let before = self.editor.snapshot();
-        self.editor.set_snap_config(snap)?;
+        self.editor.set_config(ViewEngineConfig {
+            snap,
+            ..self.editor.config()
+        })?;
         self.refresh_after_session_mutation(before)
     }
 
-    pub fn viewport_grid_config(&self, id: ViewportId) -> Result<GridConfig, ErrorCode> {
-        self.ensure_viewport(id)?;
-        Ok(self.editor.grid_config())
-    }
-
-    pub fn set_viewport_grid_config(
+    #[cfg(test)]
+    pub(crate) fn set_viewport_grid_config(
         &mut self,
         id: ViewportId,
         grid: GridConfig,
     ) -> Result<MutationResult, ErrorCode> {
         self.ensure_viewport(id)?;
         let before = self.editor.snapshot();
-        self.editor.set_grid_config(grid)?;
+        self.editor.set_config(ViewEngineConfig {
+            grid,
+            ..self.editor.config()
+        })?;
         self.refresh_after_session_mutation(before)
     }
 
@@ -462,7 +469,8 @@ impl Engine {
         Ok(snow_draw_engine_scene::serial_number_preview_item(serial))
     }
 
-    pub fn viewport_rectangle_shape_style(
+    #[cfg(test)]
+    pub(crate) fn viewport_rectangle_shape_style(
         &self,
         id: ViewportId,
     ) -> Result<RectangleShapeStyle, ErrorCode> {
@@ -751,19 +759,20 @@ impl Engine {
         }
     }
 
-    pub fn set_viewport_rectangle_shape_style(
+    #[cfg(test)]
+    pub(crate) fn set_viewport_rectangle_shape_style(
         &mut self,
         id: ViewportId,
         style: RectangleShapeStyle,
     ) -> Result<MutationResult, ErrorCode> {
-        self.ensure_viewport(id)?;
-        let before = self.editor.snapshot();
-        let command = self.editor.set_rectangle_shape_style(&self.model, style)?;
-        if let Some(command) = command {
-            self.apply_editor_command(id, command)
-        } else {
-            self.refresh_after_session_mutation(before)
-        }
+        self.set_viewport_shape_style_patch(
+            id,
+            ShapeStylePatch {
+                kind: crate::ShapeKind::Rectangle,
+                style: crate::ShapeStyle::from_rectangle_shape_style(style),
+                properties: snow_draw_engine_editor::SHAPE_STYLE_PROPERTY_RECTANGLE,
+            },
+        )
     }
 }
 

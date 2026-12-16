@@ -34,11 +34,6 @@ pub enum SnowActiveTool {
     Bracket = 21,
 }
 
-impl SnowActiveTool {
-    #[allow(non_upper_case_globals)]
-    pub const Filter: Self = Self::RectangleFilter;
-}
-
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SnowStyleToolbarSource {
@@ -78,13 +73,6 @@ pub enum SnowStyleToolbarSource {
     SelectedSpeechBubble = 33,
     DefaultBracket = 34,
     SelectedBracket = 35,
-}
-
-impl SnowStyleToolbarSource {
-    #[allow(non_upper_case_globals)]
-    pub const DefaultFilter: Self = Self::DefaultRectangleFilter;
-    #[allow(non_upper_case_globals)]
-    pub const SelectedFilter: Self = Self::SelectedRectangleFilter;
 }
 
 snow_c_enum! {
@@ -189,7 +177,9 @@ snow_c_enum! {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SnowBracketStyle {
     pub stroke: SnowColorRgba8,
+    pub symbol_type: u32,
     pub stroke_width: f64,
+    pub symbol_width: f64,
 }
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -366,18 +356,6 @@ snow_c_enum! {
 }
 
 #[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct SnowRectangleShapeStyle {
-    pub fill: SnowColorRgba8,
-    pub fill_style: SnowFillStyle,
-    pub stroke: SnowColorRgba8,
-    pub stroke_width: f64,
-    pub stroke_style: SnowStrokeStyle,
-    pub stroke_rendering_style: SnowStrokeRenderingStyle,
-    pub corner_radii: SnowCornerRadii,
-}
-
-#[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SnowShapeKind {
     Rectangle = 0,
@@ -388,23 +366,6 @@ pub enum SnowShapeKind {
     PenHighlight = 5,
     Spotlight = 6,
     SpeechBubble = 7,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct SnowArrowStyle {
-    pub stroke: SnowColorRgba8,
-    pub stroke_width: f64,
-    pub start_arrowhead: SnowArrowhead,
-    pub end_arrowhead: SnowArrowhead,
-    pub stroke_style: SnowStrokeStyle,
-    pub stroke_rendering_style: SnowStrokeRenderingStyle,
-    pub arrow_type: SnowArrowType,
-    pub arrow_shaft_type: SnowArrowShaftType,
-    pub arrow_ratio: f64,
-    pub reserved0: [u8; 4],
-    pub arrow_outline_color: SnowColorRgba8,
-    pub arrow_outline_width: f64,
 }
 
 #[repr(C)]
@@ -727,41 +688,6 @@ impl Default for SnowShapeStyle {
             highlight_shape: SnowHighlightShape::Rectangle,
             shape: SnowRectangleShape::Rectangle,
             brush_mode: SnowBrushMode::Regular,
-        }
-    }
-}
-
-impl Default for SnowRectangleShapeStyle {
-    fn default() -> Self {
-        Self {
-            stroke_rendering_style: SnowStrokeRenderingStyle::Architect,
-
-            fill: SnowColorRgba8::default(),
-            fill_style: SnowFillStyle::Solid,
-            stroke: SnowColorRgba8::default(),
-            stroke_width: 0.0,
-            stroke_style: SnowStrokeStyle::Solid,
-            corner_radii: SnowCornerRadii::default(),
-        }
-    }
-}
-
-impl Default for SnowArrowStyle {
-    fn default() -> Self {
-        Self {
-            arrow_outline_color: snow_draw_engine_core::arrow::default_arrow_outline_color().into(),
-            arrow_outline_width: 0.0,
-            stroke_rendering_style: SnowStrokeRenderingStyle::Architect,
-
-            stroke: SnowColorRgba8::default(),
-            stroke_width: 0.0,
-            start_arrowhead: SnowArrowhead::None,
-            end_arrowhead: SnowArrowhead::None,
-            stroke_style: SnowStrokeStyle::Solid,
-            arrow_type: SnowArrowType::Straight,
-            arrow_shaft_type: SnowArrowShaftType::Plain,
-            arrow_ratio: 1.0,
-            reserved0: [0; 4],
         }
     }
 }

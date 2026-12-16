@@ -2,7 +2,7 @@ use snow_draw_engine::{ElementId, Point, TextLayoutSize};
 use snow_draw_engine_document::{
     HighlightShape, RectangleData, SerialNumberType, SerialPaintGeometry, TextPaintGeometry,
     resolve_serial_paint_text_connection, resolve_shape_paint_text_connection, text_fill_outset,
-    text_paint_bounds, text_paint_outset,
+    text_paint_bounds,
 };
 
 use crate::abi::convert::*;
@@ -192,50 +192,6 @@ pub unsafe extern "C" fn snow_viewport_apply_arrow_text_layout_metrics_ex(
     })
 }
 
-/// # Safety
-/// Handles must be live, `layouts` must hold `count` entries and output must be writable.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn snow_viewport_apply_arrow_text_layouts_ex(
-    runtime: SnowRuntime,
-    viewport: SnowViewport,
-    layouts: *const SnowArrowTextLayoutResult,
-    count: u32,
-    out_changed_viewports: *mut SnowChangedViewportList,
-) -> SnowError {
-    ffi_error(|| {
-        if out_changed_viewports.is_null() || (count != 0 && layouts.is_null()) {
-            return SnowError::InvalidArgument;
-        }
-        let layouts = if count == 0 {
-            &[]
-        } else {
-            unsafe { std::slice::from_raw_parts(layouts, count as usize) }
-        };
-        let layouts: Vec<_> = layouts
-            .iter()
-            .map(|r| {
-                (
-                    snow_element_id_to_rust(r.text_id),
-                    r.key,
-                    r.size.into(),
-                    0.0,
-                )
-            })
-            .collect();
-        ffi_status(with_runtime_viewport_mut(
-            runtime,
-            viewport,
-            |engine, id| {
-                let result = engine
-                    .apply_arrow_text_measurements(id, &layouts)
-                    .map_err(SnowError::from)?;
-                write_changed_viewports(out_changed_viewports, result.changed_viewports);
-                Ok(())
-            },
-        ))
-    })
-}
-
 /// Resolve an idle arrow or its label. With `use_point == 0`, require one selected arrow.
 /// # Safety
 /// Handles must be live and output pointers must be writable.
@@ -305,43 +261,6 @@ pub unsafe extern "C" fn snow_runtime_get_text_utf8(
                     std::ptr::copy_nonoverlapping(info.text.as_ptr(), buffer, length as usize);
                 }
             }
-            Ok(())
-        }))
-    })
-}
-
-/// # Safety
-/// If `runtime` and `viewport` are non-null, they must be live handles created by this library.
-/// `text_utf8` must either be null with `text_utf8_len == 0`, or point to `text_utf8_len` readable bytes.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn snow_viewport_create_text(
-    runtime: SnowRuntime,
-    viewport: SnowViewport,
-    center_x: f64,
-    center_y: f64,
-    text_utf8: *const std::ffi::c_char,
-    text_utf8_len: u32,
-    measured_width: f64,
-    measured_height: f64,
-) -> SnowError {
-    ffi_error(|| {
-        let text = match text_string_from_raw(text_utf8, text_utf8_len) {
-            Ok(text) => text,
-            Err(error) => return error,
-        };
-
-        ffi_status(with_runtime_impl_mut(runtime, |state| {
-            let id = viewport_id(viewport)?;
-            state
-                .runtime
-                .create_text_with_viewport_changes(
-                    id,
-                    Point::new(center_x, center_y),
-                    text,
-                    TextLayoutSize::new(measured_width, measured_height),
-                )
-                .map(|_| ())
-                .map_err(SnowError::from)?;
             Ok(())
         }))
     })
@@ -868,48 +787,6 @@ pub unsafe extern "C" fn snow_viewport_apply_bound_label_layout_ex(
     })
 }
 
-/// Compatibility entry point for serial-number label measurement.
-/// # Safety
-/// Handles must be live and both output pointers must be writable.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn snow_viewport_get_serial_label_layout_request(
-    runtime: SnowRuntime,
-    viewport: SnowViewport,
-    out_request: *mut SnowSerialLabelLayoutRequest,
-    out_has_request: *mut u8,
-) -> SnowError {
-    unsafe {
-        snow_viewport_get_bound_label_layout_request(
-            runtime,
-            viewport,
-            out_request,
-            out_has_request,
-        )
-    }
-}
-
-/// Compatibility entry point for applying serial-number label measurement.
-/// # Safety
-/// Handles must be live and `out_changed_viewports` must be writable.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn snow_viewport_apply_serial_label_layout_ex(
-    runtime: SnowRuntime,
-    viewport: SnowViewport,
-    text_id: SnowElementId,
-    layout: SnowTextLayoutSize,
-    out_changed_viewports: *mut SnowChangedViewportList,
-) -> SnowError {
-    unsafe {
-        snow_viewport_apply_bound_label_layout_ex(
-            runtime,
-            viewport,
-            text_id,
-            layout,
-            out_changed_viewports,
-        )
-    }
-}
-
 fn text_paint_geometry_from_c(item: &SnowSceneDisplayItem) -> TextPaintGeometry {
     // Display items carry the resolved content box; a default-constructed
     // item has no measurement, and the single fallback decides that.
@@ -954,27 +831,6 @@ fn serial_paint_geometry_from_c(item: &SnowSceneDisplayItem) -> Option<SerialPai
         serial_number_type: serial_number_type_from_c(item.serial_number_type)?,
         stroke_width: item.stroke_width,
         corner_radius: item.corner_radii.top_left,
-    })
-}
-
-/// Painted text outset for host dirty regions; combines the fill padding with
-/// the text stroke halo. The text painter measures its background pill padding
-/// through `snow_scene_text_fill_outset` instead.
-/// # Safety
-/// `item` may be null; non-null pointers must reference a readable display item.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn snow_scene_text_paint_outset(
-    item: *const SnowSceneDisplayItem,
-) -> SnowTextPaintOutset {
-    ffi_value(SnowTextPaintOutset::default(), || {
-        let Some(item) = (unsafe { item.as_ref() }) else {
-            return SnowTextPaintOutset::default();
-        };
-        if item.kind != SnowSceneDisplayItemKind::Text {
-            return SnowTextPaintOutset::default();
-        }
-        let (x, y) = text_paint_outset(&text_paint_geometry_from_c(item));
-        SnowTextPaintOutset { x, y }
     })
 }
 
@@ -1344,26 +1200,6 @@ mod tests {
     }
 
     #[test]
-    fn text_paint_outset_ffi_matches_filled_padding_contract() {
-        let mut item = zero_item();
-        item.kind = SnowSceneDisplayItemKind::Text;
-        item.width = 80.0;
-        item.height = 40.0;
-        item.font_size = 40.0;
-        item.fill = SnowColorRgba8 {
-            r: 0xff,
-            g: 0xff,
-            b: 0xff,
-            a: 0xff,
-        };
-        item.text_utf8_len = 4;
-        let outset = unsafe { snow_scene_text_paint_outset(&item) };
-        let line_height = 40.0_f64.max(1.0) * 1.2;
-        assert!((outset.x - line_height * 0.32).abs() < 1e-9);
-        assert!((outset.y - line_height * 0.1).abs() < 1e-9);
-    }
-
-    #[test]
     fn text_fill_outset_ffi_is_the_painter_padding_contract() {
         let mut item = zero_item();
         item.kind = SnowSceneDisplayItemKind::Text;
@@ -1391,10 +1227,10 @@ mod tests {
             a: 0xff,
         };
         item.stroke_width = 40.0;
-        let paint = unsafe { snow_scene_text_paint_outset(&item) };
+        let paint = unsafe { snow_scene_text_paint_bounds(&item) };
         let fill_with_stroke = unsafe { snow_scene_text_fill_outset(&item) };
-        assert_eq!(paint.x, 20.0);
-        assert_eq!(paint.y, 20.0);
+        assert_eq!(paint.max_x - paint.min_x, item.width + 40.0);
+        assert_eq!(paint.max_y - paint.min_y, item.height + 40.0);
         assert_eq!(fill_with_stroke, fill);
     }
 

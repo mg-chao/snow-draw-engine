@@ -4,7 +4,9 @@ mod item_conversions;
 #[cfg(test)]
 mod magnifier_damage_tests;
 mod overlay_composition;
+#[cfg(feature = "retained")]
 mod retained;
+#[cfg(feature = "retained")]
 pub use retained::RetainedSceneComposer;
 mod scene_cache;
 mod scene_composition;
@@ -1771,11 +1773,7 @@ mod tests {
         commands.push(PathCommand::LineTo {
             point: [tail_x, 4.0],
         });
-        let geometry = Arc::new(PathGeometry::from_commands(
-            revision,
-            commands.clone(),
-            false,
-        ));
+        let geometry = Arc::new(PathGeometry::from_commands(revision, commands, false));
         SceneDisplayItem::Arrow(ArrowDisplayItem {
             arrow_outline_color: snow_draw_engine_core::arrow::default_arrow_outline_color(),
             arrow_outline_width: 0.0,
@@ -1791,7 +1789,7 @@ mod tests {
                 generation: 3,
             },
             points: vec![[-400.0, 0.0], [tail_x, 4.0]],
-            path_commands: commands,
+            path_commands: Vec::new(),
             geometry,
             arrow_type: ArrowType::Straight,
             arrow_shaft_type: Default::default(),

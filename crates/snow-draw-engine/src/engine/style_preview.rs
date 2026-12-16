@@ -84,6 +84,7 @@ impl Engine {
             };
             let delta = &change.changes;
             preview.scene_cache.sync(&preview.model, Some(delta));
+            #[cfg(feature = "retained")]
             for slot in self.viewports.values_mut() {
                 if let Some(retained) = &mut slot.retained {
                     retained.get_mut().document_changed(delta);
@@ -133,6 +134,7 @@ impl Engine {
         }
         let current = preview.matches(self);
         self.style_preview = None;
+        #[cfg(feature = "retained")]
         self.invalidate_retained_viewports();
         Ok((current, self.refresh_all_viewports()?))
     }
@@ -155,8 +157,15 @@ mod tests {
     fn style_preview_isolated_from_document_and_history() {
         let mut engine = Engine::default();
         let viewport = engine.create_viewport(Default::default()).unwrap();
+        let second = engine.create_viewport(Default::default()).unwrap();
+        #[cfg(feature = "retained")]
         let retained = engine.create_retained_viewport(Default::default()).unwrap();
-        for view in [viewport, retained] {
+        for view in [
+            viewport,
+            second,
+            #[cfg(feature = "retained")]
+            retained,
+        ] {
             engine.set_viewport_surface_size(view, 200, 120).unwrap();
             engine
                 .set_viewport_camera(
@@ -194,17 +203,26 @@ mod tests {
                 .unwrap();
             let changed = engine.end_presentation_update().unwrap();
             engine.end_style_preview_frame().unwrap();
-            assert!(changed.changed_viewports.contains(&viewport));
             assert_eq!(engine.model.document_revision(), revision);
             assert_eq!(engine.serialize_document_session().unwrap(), before);
-            let patch = engine.acquire_patch(viewport, None).unwrap();
-            assert!(patch.scene.ops.iter().flat_map(|op| &op.insert_items).any(
-                |item| matches!(item, SceneDisplayItem::Rectangle(rect) if rect.stroke_width == width)
-            ));
-            let retained = engine.acquire_retained_scene_delta(retained, None).unwrap();
-            assert!(retained.upserts.iter().any(
-                |node| matches!(node.item.as_ref(), SceneDisplayItem::Rectangle(rect) if rect.stroke_width == width)
-            ));
+            let has_width = |item: &SceneDisplayItem| matches!(item, SceneDisplayItem::Rectangle(rect) if rect.stroke_width == width);
+            for view in [viewport, second] {
+                assert!(changed.changed_viewports.contains(&view));
+                let patch = engine.acquire_patch(view, None).unwrap();
+                assert!(
+                    patch
+                        .scene
+                        .ops
+                        .iter()
+                        .flat_map(|op| &op.insert_items)
+                        .any(has_width)
+                );
+            }
+            #[cfg(feature = "retained")]
+            {
+                let delta = engine.acquire_retained_scene_delta(retained, None).unwrap();
+                assert!(delta.upserts.iter().any(|node| has_width(&node.item)));
+            }
         }
         assert!(engine.clear_style_preview(viewport).unwrap().0);
         assert_eq!(engine.serialize_document_session().unwrap(), before);

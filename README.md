@@ -10,6 +10,11 @@ crates implement the geometry, document, model, interaction, editor, display and
 scene layers. [snow-draw-engine-c](crates/snow-draw-engine-c) provides the static
 library and [C header](crates/snow-draw-engine-c/include/snow_draw_engine.h).
 
+The Rust API enables the `retained` feature by default for GPUI. The Qt canvas
+uses viewport patches through the C API and builds without this feature.
+Update the C header and Qt callers together. Preserve the saved document,
+history and template formats used by Snow Shot.
+
 Run these commands from the workspace root with Rust 1.97.1 or later.
 
 ```sh

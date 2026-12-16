@@ -473,9 +473,20 @@ fn serial_number_selected_style_edits_update_creation_appearance_and_continue_se
                 engine
                     .set_viewport_active_tool(viewport, ActiveTool::SerialNumber)
                     .unwrap();
+                let SceneDisplayItem::SerialNumber(preview) = engine
+                    .viewport_serial_number_cursor_preview(
+                        viewport,
+                        Point::new(500.0, 300.0),
+                        Default::default(),
+                    )
+                    .unwrap()
+                else {
+                    panic!("expected serial number preview");
+                };
                 let next = click_serial_number(&mut engine, viewport, 500.0);
                 let mut expected = engine.model.serial_number(first).unwrap().clone();
-                expected.center = engine.model.serial_number(next).unwrap().center;
+                expected.center = Point::new(preview.center_x, preview.center_y);
+                expected.stroke_rendering_seed = preview.stroke_rendering_seed;
                 expected.number = creation_defaults.number;
                 assert_eq!(engine.model.serial_number(next).unwrap(), &expected);
                 engine
@@ -1358,7 +1369,7 @@ fn serial_number_creation_follows_imported_numbers_without_explicit_start() {
     }
     let (mut restored, view) = setup(1.0);
     restored
-        .restore_document_history_preserving_editor_styles(&history)
+        .replace_history_with_text_layouts(&history, None)
         .unwrap();
     restored
         .set_viewport_active_tool(view, ActiveTool::SerialNumber)
@@ -1429,7 +1440,7 @@ fn serial_number_import_preserves_explicit_creation_counters() {
         );
         let history = engine.serialize_document_history().unwrap();
         engine
-            .restore_document_history_preserving_editor_styles(&history)
+            .replace_history_with_text_layouts(&history, None)
             .unwrap();
         engine
             .set_viewport_active_tool(viewport, ActiveTool::SerialNumber)
@@ -1652,7 +1663,7 @@ fn serial_number_drag_applies_measured_label_layout_to_preview_and_release() {
         .unwrap();
 
     let request = engine
-        .serial_number_label_layout_request(viewport)
+        .bound_label_layout_request(viewport)
         .unwrap()
         .expect("attached label must request a measured layout");
     assert_eq!(request.text_id, text_id);
@@ -1664,7 +1675,7 @@ fn serial_number_drag_applies_measured_label_layout_to_preview_and_release() {
     let history = engine.history_state();
     assert_eq!(
         engine
-            .apply_serial_number_label_layout(
+            .apply_bound_label_layout(
                 viewport,
                 text_id,
                 snow_draw_engine_document::TextLayoutSize::new(31.0, 36.0)
@@ -1679,7 +1690,7 @@ fn serial_number_drag_applies_measured_label_layout_to_preview_and_release() {
         "measurement adds no undo entries"
     );
     assert_eq!(
-        engine.serial_number_label_layout_request(viewport).unwrap(),
+        engine.bound_label_layout_request(viewport).unwrap(),
         None,
         "measurement is requested only once"
     );
@@ -2182,7 +2193,7 @@ fn drag_and_toolbar_bound_labels_share_styling_and_layout() {
         .text_element_id
         .unwrap();
     engine
-        .apply_serial_number_label_layout(viewport, drag_text_id, measured)
+        .apply_bound_label_layout(viewport, drag_text_id, measured)
         .unwrap();
     pointer(
         &mut engine,

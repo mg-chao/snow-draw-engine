@@ -4,9 +4,8 @@ use snow_draw_engine_core::{DrawRect, ErrorCode, Point};
 use snow_draw_engine_document::{
     ElementData, ElementId, ElementMeta, Operation, SerialNumberNumericType, TextLayoutSize,
     Transaction, serial_number_with_label_style, serial_number_with_selection_rect, text_hit_test,
-    text_with_auto_resize_layout, text_with_content_and_layout, validate_arrow, validate_filter,
-    validate_free_draw, validate_pen_filter, validate_rectangle, validate_serial_number,
-    validate_text,
+    text_with_auto_resize_layout, validate_arrow, validate_filter, validate_free_draw,
+    validate_pen_filter, validate_rectangle, validate_serial_number, validate_text,
 };
 use snow_draw_engine_model::DocumentModel;
 
@@ -762,42 +761,6 @@ impl Editor {
         }
         self.set_selection_state_with_document(Some(document), vec![id], Some(id));
         Ok(())
-    }
-
-    pub fn update_text_element(
-        &mut self,
-        document: &DocumentModel,
-        id: ElementId,
-        text_content: impl Into<String>,
-        layout: TextLayoutSize,
-    ) -> Result<Option<EditorCommand>, ErrorCode> {
-        let current = document.text(id)?.clone();
-        let text_content = text_content.into();
-        let history_undo_snapshot = self.capture_document_sync_snapshot(document);
-        let mut transaction = Transaction::new(if text_content.trim().is_empty() {
-            "delete text"
-        } else {
-            "edit text"
-        });
-        if text_content.trim().is_empty() {
-            append_delete_dependencies(&mut transaction, document, &[id]);
-        } else {
-            let updated = text_with_content_and_layout(&current, text_content, layout)?;
-            validate_text(&updated)?;
-            if updated == current {
-                self.clear_selection();
-                return Ok(None);
-            }
-            transaction.update_text(id, updated);
-        }
-        if transaction.is_empty() {
-            self.clear_selection();
-            return Ok(None);
-        }
-        self.clear_selection();
-        Ok(Some(EditorCommand::ApplyTransaction(
-            ApplyTransactionCommand::with_history_undo_snapshot(transaction, history_undo_snapshot),
-        )))
     }
 
     pub fn commit_text_draft(

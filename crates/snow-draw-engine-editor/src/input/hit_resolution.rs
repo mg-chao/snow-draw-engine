@@ -886,7 +886,7 @@ mod tests {
 
         let mut editor = Editor::new(EngineConfig::default()).unwrap();
         editor.set_quick_selection_disabled_tools(ActiveTool::RectangleFilter.policy_bit());
-        editor.set_active_tool(ActiveTool::Filter).unwrap();
+        editor.set_active_tool(ActiveTool::RectangleFilter).unwrap();
 
         assert_eq!(
             editor.resolve_canvas_hit(

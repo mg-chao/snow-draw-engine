@@ -3,11 +3,6 @@ use crate::abi::handles::*;
 use crate::abi::raw_enum::SnowRawEnum;
 use crate::abi::types::*;
 
-const LEGACY_SYMBOL_STYLE_PROPERTIES: u32 =
-    LEGACY_BRACKET_STYLE_PROPERTIES | snow_draw_engine::BRACKET_STYLE_PROPERTY_TYPE;
-const LEGACY_BRACKET_STYLE_PROPERTIES: u32 = snow_draw_engine::BRACKET_STYLE_PROPERTY_STROKE
-    | snow_draw_engine::BRACKET_STYLE_PROPERTY_STROKE_WIDTH;
-
 /// # Safety
 /// The runtime must be live and the output pointer must be writable.
 #[unsafe(no_mangle)]
@@ -362,69 +357,13 @@ pub unsafe extern "C" fn snow_viewport_set_bracket_style_patch_ex(
     properties: u32,
     out_changed_viewports: *mut SnowChangedViewportList,
 ) -> SnowError {
-    if properties & !LEGACY_BRACKET_STYLE_PROPERTIES != 0 {
-        return SnowError::InvalidArgument;
-    }
-    unsafe {
-        snow_viewport_set_symbol_style_patch_ex(
-            runtime,
-            viewport,
-            style,
-            0,
-            properties,
-            out_changed_viewports,
-        )
-    }
-}
-
-/// # Safety
-/// Handles must be live, the style readable and the output writable.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn snow_viewport_set_symbol_style_patch_ex(
-    runtime: SnowRuntime,
-    viewport: SnowViewport,
-    style: *const SnowBracketStyle,
-    symbol_type: u32,
-    properties: u32,
-    out_changed_viewports: *mut SnowChangedViewportList,
-) -> SnowError {
-    if properties & !LEGACY_SYMBOL_STYLE_PROPERTIES != 0 {
-        return SnowError::InvalidArgument;
-    }
-    unsafe {
-        snow_viewport_set_symbol_style_patch_v2_ex(
-            runtime,
-            viewport,
-            style,
-            symbol_type,
-            24.0,
-            properties,
-            out_changed_viewports,
-        )
-    }
-}
-
-/// # Safety
-/// Handles and pointers follow the contract of the preceding entry point.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn snow_viewport_set_symbol_style_patch_v2_ex(
-    runtime: SnowRuntime,
-    viewport: SnowViewport,
-    style: *const SnowBracketStyle,
-    symbol_type: u32,
-    symbol_width: f64,
-    properties: u32,
-    out_changed_viewports: *mut SnowChangedViewportList,
-) -> SnowError {
     ffi_error(|| {
         if style.is_null() || out_changed_viewports.is_null() {
             return SnowError::InvalidArgument;
         }
         ffi_status(with_runtime_impl_mut(runtime, |state| {
             let id = viewport_id(viewport)?;
-            let mut value: snow_draw_engine::BracketStyle = unsafe { (*style).into() };
-            value.symbol_width = symbol_width;
-            value.symbol_type = symbol_type_from_c(symbol_type)?;
+            let value = unsafe { (*style).try_into()? };
             let result = state
                 .runtime
                 .set_viewport_bracket_style_patch(id, value, properties)
@@ -701,49 +640,6 @@ pub unsafe extern "C" fn snow_viewport_get_style_toolbar_state(
     viewport: SnowViewport,
     out_state: *mut SnowStyleToolbarState,
 ) -> SnowError {
-    let status = unsafe {
-        snow_viewport_get_style_toolbar_state_v2(runtime, viewport, out_state, std::ptr::null_mut())
-    };
-    if status == SnowError::Ok {
-        unsafe { (*out_state).bracket_style_mixed &= LEGACY_BRACKET_STYLE_PROPERTIES };
-    }
-    status
-}
-
-/// # Safety
-/// Handles must be live and each supplied output pointer writable.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn snow_viewport_get_style_toolbar_state_v2(
-    runtime: SnowRuntime,
-    viewport: SnowViewport,
-    out_state: *mut SnowStyleToolbarState,
-    out_symbol_type: *mut u32,
-) -> SnowError {
-    let status = unsafe {
-        snow_viewport_get_style_toolbar_state_v3(
-            runtime,
-            viewport,
-            out_state,
-            out_symbol_type,
-            std::ptr::null_mut(),
-        )
-    };
-    if status == SnowError::Ok {
-        unsafe { (*out_state).bracket_style_mixed &= LEGACY_SYMBOL_STYLE_PROPERTIES };
-    }
-    status
-}
-
-/// # Safety
-/// Handles and pointers follow the contract of the preceding entry point.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn snow_viewport_get_style_toolbar_state_v3(
-    runtime: SnowRuntime,
-    viewport: SnowViewport,
-    out_state: *mut SnowStyleToolbarState,
-    out_symbol_type: *mut u32,
-    out_symbol_width: *mut f64,
-) -> SnowError {
     ffi_error(|| {
         if out_state.is_null() {
             return SnowError::InvalidArgument;
@@ -756,12 +652,6 @@ pub unsafe extern "C" fn snow_viewport_get_style_toolbar_state_v3(
                 let state = runtime
                     .viewport_style_toolbar_state(id)
                     .map_err(SnowError::from)?;
-                if !out_symbol_width.is_null() {
-                    write_out(out_symbol_width, state.bracket_style.symbol_width);
-                }
-                if !out_symbol_type.is_null() {
-                    write_out(out_symbol_type, state.bracket_style.symbol_type as u32);
-                }
                 write_out(
                     out_state,
                     SnowStyleToolbarState {
@@ -1094,63 +984,6 @@ pub unsafe extern "C" fn snow_viewport_set_shape_style_patch_ex(
 
 /// # Safety
 /// If `runtime` and `viewport` are non-null, they must be live handles created by this library.
-/// `style` must point to a readable `SnowRectangleShapeStyle` value.
-/// `out_changed_viewports` must be valid for writes.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn snow_viewport_set_rectangle_shape_style_ex(
-    runtime: SnowRuntime,
-    viewport: SnowViewport,
-    style: *const SnowRectangleShapeStyle,
-    out_changed_viewports: *mut SnowChangedViewportList,
-) -> SnowError {
-    ffi_error(|| {
-        if style.is_null() || out_changed_viewports.is_null() {
-            return SnowError::InvalidArgument;
-        }
-
-        if !unsafe { raw_c_enum_is_valid(std::ptr::addr_of!((*style).stroke_rendering_style)) } {
-            return SnowError::InvalidArgument;
-        }
-        ffi_status(with_runtime_impl_mut(runtime, |state| {
-            let id = viewport_id(viewport)?;
-            let result = state
-                .runtime
-                .set_viewport_rectangle_shape_style(id, unsafe { (*style).into() })
-                .map_err(SnowError::from)?;
-            write_changed_viewports(out_changed_viewports, result.changed_viewports);
-            Ok(())
-        }))
-    })
-}
-
-/// # Safety
-/// If `runtime` and `viewport` are non-null, they must be live handles created by this library.
-/// `style` must point to a readable `SnowTextStyle` value.
-/// `out_changed_viewports` must be valid for writes.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn snow_viewport_set_text_style_ex(
-    runtime: SnowRuntime,
-    viewport: SnowViewport,
-    style: *const SnowTextStyle,
-    layouts: *const SnowTextLayoutOverride,
-    layout_count: u32,
-    out_changed_viewports: *mut SnowChangedViewportList,
-) -> SnowError {
-    unsafe {
-        snow_viewport_patch_text_style_ex(
-            runtime,
-            viewport,
-            style,
-            snow_draw_engine::TEXT_STYLE_ALL_PROPERTIES,
-            layouts,
-            layout_count,
-            out_changed_viewports,
-        )
-    }
-}
-
-/// # Safety
-/// If `runtime` and `viewport` are non-null, they must be live handles created by this library.
 /// `style` must point to a readable `SnowTextStyle` value.
 /// `out_changed_viewports` must be valid for writes.
 #[unsafe(no_mangle)]
@@ -1254,34 +1087,6 @@ pub unsafe extern "C" fn snow_viewport_set_serial_number_style_patch_ex(
             let result = state
                 .runtime
                 .set_viewport_serial_number_style_patch(id, unsafe { (*style).into() }, properties)
-                .map_err(SnowError::from)?;
-            write_changed_viewports(out_changed_viewports, result.changed_viewports);
-            Ok(())
-        }))
-    })
-}
-
-/// Update future text defaults without touching selected objects or an active draft.
-///
-/// # Safety
-/// Handles must be live, style readable and out_changed_viewports writable.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn snow_viewport_set_text_creation_style_ex(
-    runtime: SnowRuntime,
-    viewport: SnowViewport,
-    style: *const SnowTextStyle,
-    properties: u32,
-    out_changed_viewports: *mut SnowChangedViewportList,
-) -> SnowError {
-    ffi_error(|| {
-        if style.is_null() || out_changed_viewports.is_null() {
-            return SnowError::InvalidArgument;
-        }
-        ffi_status(with_runtime_impl_mut(runtime, |state| {
-            let id = viewport_id(viewport)?;
-            let result = state
-                .runtime
-                .set_viewport_text_creation_style(id, unsafe { (*style).into() }, properties)
                 .map_err(SnowError::from)?;
             write_changed_viewports(out_changed_viewports, result.changed_viewports);
             Ok(())
@@ -1421,7 +1226,7 @@ mod symbol_tests {
     };
 
     #[test]
-    fn legacy_and_v2_toolbar_getters_report_their_supported_symbol_properties() {
+    fn toolbar_reports_all_mixed_symbol_properties() {
         let mut runtime = SnowRuntimeImpl {
             runtime: Runtime::default(),
         };
@@ -1487,41 +1292,9 @@ mod symbol_tests {
                 snow_viewport_get_style_toolbar_state(&mut runtime, &mut viewport, &mut toolbar),
                 SnowError::Ok
             );
+            assert_eq!(toolbar.bracket_style.symbol_type, expected_type as u32);
             assert_eq!(
-                toolbar.bracket_style_mixed,
-                snow_draw_engine::BRACKET_STYLE_PROPERTY_STROKE_WIDTH
-            );
-            let mut primary_type = u32::MAX;
-            for symbol_type in [&raw mut primary_type, std::ptr::null_mut()] {
-                assert_eq!(
-                    snow_viewport_get_style_toolbar_state_v2(
-                        &mut runtime,
-                        &mut viewport,
-                        &mut toolbar,
-                        symbol_type
-                    ),
-                    SnowError::Ok
-                );
-                assert_eq!(
-                    toolbar.bracket_style_mixed,
-                    snow_draw_engine::BRACKET_STYLE_PROPERTY_TYPE
-                        | snow_draw_engine::BRACKET_STYLE_PROPERTY_STROKE_WIDTH
-                );
-            }
-            assert_eq!(primary_type, expected_type as u32);
-            let mut width = 0.0;
-            assert_eq!(
-                snow_viewport_get_style_toolbar_state_v3(
-                    &mut runtime,
-                    &mut viewport,
-                    &mut toolbar,
-                    &mut primary_type,
-                    &mut width
-                ),
-                SnowError::Ok
-            );
-            assert_eq!(
-                width,
+                toolbar.bracket_style.symbol_width,
                 if expected_type == snow_draw_engine::SymbolType::Cross {
                     60.
                 } else {

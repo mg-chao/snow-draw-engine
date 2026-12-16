@@ -265,7 +265,7 @@ fn speech_bubble_passive_or_stale_metrics_cannot_amend_another_history_state() {
             "restore" => {
                 let bytes = engine.serialize_document_history().unwrap();
                 engine
-                    .restore_document_history_preserving_editor_styles(&bytes)
+                    .replace_history_with_text_layouts(&bytes, None)
                     .unwrap();
             }
             "metadata" | "reorder" => {

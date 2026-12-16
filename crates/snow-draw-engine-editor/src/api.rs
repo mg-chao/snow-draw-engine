@@ -40,9 +40,6 @@ pub enum ActiveTool {
 }
 
 impl ActiveTool {
-    #[allow(non_upper_case_globals)]
-    pub const Filter: Self = Self::RectangleFilter;
-
     pub const fn policy_bit(self) -> u64 {
         1_u64 << (self as u32)
     }
@@ -193,13 +190,6 @@ pub enum StyleToolbarSource {
     SelectedSpeechBubble,
     DefaultBracket,
     SelectedBracket,
-}
-
-impl StyleToolbarSource {
-    #[allow(non_upper_case_globals)]
-    pub const DefaultFilter: Self = Self::DefaultRectangleFilter;
-    #[allow(non_upper_case_globals)]
-    pub const SelectedFilter: Self = Self::SelectedRectangleFilter;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

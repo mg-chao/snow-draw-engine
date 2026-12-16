@@ -156,18 +156,27 @@ pub(crate) fn scene_item_from_rect(id: ElementId, rect: RectangleData) -> SceneD
 }
 
 pub(crate) fn scene_item_from_arrow(id: ElementId, arrow: ArrowData) -> SceneDisplayItem {
+    scene_item_from_arrow_revision(id, arrow, 0)
+}
+
+pub(crate) fn scene_item_from_arrow_revision(
+    id: ElementId,
+    arrow: ArrowData,
+    revision: u64,
+) -> SceneDisplayItem {
     let shaft = snow_draw_engine_document::tapered_arrow_geometry(&arrow);
     let path_commands = shaft
         .as_ref()
         .map_or_else(|| arrow.path_commands(), |g| g.path_commands());
     let fill_path_is_closed = arrow.fill_path_is_closed();
     let geometry = Arc::new(snow_draw_engine_core::PathGeometry::from_commands(
-        0,
-        path_commands.clone(),
+        revision,
+        path_commands,
         fill_path_is_closed,
     ));
     let arrowhead_primitives = arrowhead_display_primitives(&arrow, shaft.as_ref());
     SceneDisplayItem::Arrow(ArrowDisplayItem {
+        path_commands: Vec::new(),
         arrow_outline_color: arrow.arrow_outline_color,
         arrow_outline_width: if arrow.is_regular_arrow() {
             arrow.arrow_outline_width
@@ -185,7 +194,6 @@ pub(crate) fn scene_item_from_arrow(id: ElementId, arrow: ArrowData) -> SceneDis
             .iter()
             .map(|point| [point.x, point.y])
             .collect(),
-        path_commands,
         geometry,
         arrow_type: arrow.arrow_type,
         arrow_ratio: arrow.arrow_ratio,
@@ -218,23 +226,6 @@ pub(crate) fn scene_item_from_arrow(id: ElementId, arrow: ArrowData) -> SceneDis
     })
 }
 
-pub(crate) fn scene_item_from_arrow_revision(
-    id: ElementId,
-    arrow: ArrowData,
-    revision: u64,
-) -> SceneDisplayItem {
-    let mut item = scene_item_from_arrow(id, arrow);
-    if let SceneDisplayItem::Arrow(item) = &mut item {
-        let closed = item.geometry.closed;
-        item.geometry = Arc::new(snow_draw_engine_core::PathGeometry::from_commands(
-            revision,
-            item.path_commands.clone(),
-            closed,
-        ));
-    }
-    item
-}
-
 pub(crate) fn scene_item_from_free_draw(
     id: ElementId,
     free_draw: FreeDrawData,
@@ -244,6 +235,7 @@ pub(crate) fn scene_item_from_free_draw(
         .pressure_geometry(geometry.revision, &geometry)
         .map(Arc::new);
     SceneDisplayItem::Arrow(ArrowDisplayItem {
+        path_commands: Vec::new(),
         arrow_outline_color: snow_draw_engine_core::arrow::default_arrow_outline_color(),
         arrow_outline_width: 0.0,
         stroke_rendering_style: Default::default(),
@@ -259,7 +251,6 @@ pub(crate) fn scene_item_from_free_draw(
             .iter()
             .map(|point| [point.x, point.y])
             .collect(),
-        path_commands: geometry.flattened_commands(),
         geometry,
         arrow_type: snow_draw_engine_core::arrow::ArrowType::Curve,
         arrow_shaft_type: Default::default(),
@@ -283,6 +274,7 @@ pub(crate) fn scene_item_from_free_draw_preview(
     preview: &FreeDrawPreview,
 ) -> SceneDisplayItem {
     SceneDisplayItem::Arrow(ArrowDisplayItem {
+        path_commands: Vec::new(),
         arrow_outline_color: snow_draw_engine_core::arrow::default_arrow_outline_color(),
         arrow_outline_width: 0.0,
         stroke_rendering_style: Default::default(),
@@ -294,7 +286,6 @@ pub(crate) fn scene_item_from_free_draw_preview(
         bound_text_overlay: false,
         id: display_item_id(id),
         points: Vec::new(),
-        path_commands: Vec::new(),
         geometry: preview.geometry.clone(),
         arrow_type: snow_draw_engine_core::arrow::ArrowType::Curve,
         arrow_shaft_type: Default::default(),
@@ -1644,16 +1635,18 @@ mod shaft_tests {
         let expected = snow_draw_engine_document::tapered_arrow_geometry(&arrow)
             .unwrap()
             .path_commands();
-        let SceneDisplayItem::Arrow(scene) = scene_item_from_arrow(
+        let SceneDisplayItem::Arrow(scene) = scene_item_from_arrow_revision(
             ElementId {
                 index: 0,
                 generation: 0,
             },
             arrow.clone(),
+            42,
         ) else {
             panic!("expected arrow")
         };
-        assert_eq!(scene.path_commands, expected);
+        assert_eq!(scene.geometry.revision, 42);
+        assert!(scene.path_commands.is_empty());
         assert_eq!(scene.geometry.flattened_commands(), expected);
         assert!(
             scene.arrowhead_primitives.is_empty(),
@@ -1688,7 +1681,7 @@ mod shaft_tests {
         ) else {
             panic!("expected arrow")
         };
-        assert_eq!(scene.path_commands, expected);
+        assert_eq!(scene.geometry.flattened_commands(), expected);
         assert_eq!(scene.arrow_shaft_type, ArrowShaftType::Tapered);
         assert!(
             scene.arrowhead_primitives.is_empty(),
@@ -1706,7 +1699,7 @@ mod shaft_tests {
             panic!("expected arrow")
         };
         assert_eq!(scene.arrow_shaft_type, ArrowShaftType::Plain);
-        assert_eq!(scene.path_commands, arrow.path_commands());
+        assert_eq!(scene.geometry.flattened_commands(), arrow.path_commands());
         assert_eq!(arrow.arrow_shaft_type, ArrowShaftType::Tapered);
     }
 }
@@ -1727,12 +1720,8 @@ pub(crate) fn scene_item_from_speech_bubble(
     let geometry = Arc::new(snow_draw_engine_document::speech_bubble_path_geometry(
         bubble,
     ));
-    let path_commands = geometry
-        .chunks
-        .iter()
-        .flat_map(|chunk| chunk.commands.iter().copied())
-        .collect();
     let path = ArrowDisplayItem {
+        path_commands: Vec::new(),
         arrow_outline_color: snow_draw_engine_core::arrow::default_arrow_outline_color(),
         arrow_outline_width: 0.0,
         stroke_rendering_style: body.stroke_rendering_style,
@@ -1744,7 +1733,6 @@ pub(crate) fn scene_item_from_speech_bubble(
         label_bounds: None,
         bound_text_overlay: false,
         points: Vec::new(),
-        path_commands,
         geometry,
         arrow_type: ArrowType::Straight,
         arrow_shaft_type: Default::default(),

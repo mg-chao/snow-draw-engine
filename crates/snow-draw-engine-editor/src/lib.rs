@@ -95,7 +95,7 @@ pub(crate) use arrow_ops::*;
 use document_ops::*;
 pub(crate) use geometry::*;
 use snow_draw_engine_core::{
-    Camera, DrawRect, EngineConfig, ErrorCode, GRID_SNAP_SERVICE, GridConfig, OBJECT_SNAP_SERVICE,
+    Camera, DrawRect, EngineConfig, ErrorCode, GRID_SNAP_SERVICE, OBJECT_SNAP_SERVICE,
     ObjectSnapRectRequest, ObjectSnapResult, Point, SnapAxisAnchor, SnapConfig, SnapGuide,
     SnapGuideAxis, SnappingMode, SurfaceSize, ZoomFocus, normalize_rotation,
     resolve_effective_snapping_mode, validate_camera, validate_config, view_to_canvas,
@@ -234,7 +234,8 @@ impl Editor {
         self.config.snap
     }
 
-    pub fn set_snap_config(&mut self, snap: SnapConfig) -> Result<(), ErrorCode> {
+    #[cfg(test)]
+    fn set_snap_config(&mut self, snap: SnapConfig) -> Result<(), ErrorCode> {
         let mut next = self.config;
         next.snap = snap;
         validate_config(&next)?;
@@ -250,11 +251,11 @@ impl Editor {
         Ok(())
     }
 
-    pub fn grid_config(&self) -> GridConfig {
-        self.config.grid
-    }
-
-    pub fn set_grid_config(&mut self, grid: GridConfig) -> Result<(), ErrorCode> {
+    #[cfg(test)]
+    fn set_grid_config(
+        &mut self,
+        grid: snow_draw_engine_core::GridConfig,
+    ) -> Result<(), ErrorCode> {
         let mut next = self.config;
         next.grid = grid;
         validate_config(&next)?;
@@ -769,6 +770,15 @@ mod tests {
         };
         text.layout = TextLayoutSize::new(120.0, 30.0);
 
+        let draft = TextDraftCommit::new(
+            TextCommitTarget::Existing(id),
+            text.center,
+            text.text.clone(),
+            text.layout,
+            TextStyle::from_text(&text),
+            text.auto_resize,
+            false,
+        );
         let mut transaction = Transaction::new("insert text");
         transaction.insert_text(id, snow_draw_engine_document::ElementMeta::default(), text);
         document.apply_transaction(transaction).unwrap();
@@ -776,9 +786,7 @@ mod tests {
         let mut editor = selected_editor(ActiveTool::Text);
         editor.select_element(&document, id).unwrap();
 
-        let command = editor
-            .update_text_element(&document, id, "unchanged", TextLayoutSize::new(120.0, 30.0))
-            .unwrap();
+        let command = editor.commit_text_draft(&document, draft).unwrap();
 
         assert!(command.is_none());
         assert!(editor.state.selection.is_empty());

@@ -3,8 +3,8 @@ use crate::snapping::{EndpointSnap, EndpointSnapKind, LineSnapRay};
 use snow_draw_engine_core::arrow::{ArrowEndpointEdge, ArrowType, BindMode, StrokeStyle};
 use snow_draw_engine_document::{
     ArrowEndpointBinding, ArrowSuggestedBinding, ElementMeta, FilterData, TextLayoutSize,
-    arrow_is_degenerate, resolve_serial_number_data_diameter, text_with_measured_ink,
-    text_with_measured_layout, text_with_pinned_alignment_layout, validate_text_layout_size,
+    arrow_is_degenerate, resolve_serial_number_data_diameter, text_with_pinned_alignment_layout,
+    validate_text_layout_size,
 };
 
 #[derive(Clone, Debug, PartialEq)]
@@ -261,43 +261,6 @@ impl Editor {
                 .selecting_created(document.peek_next_element_id()),
         ));
         Ok(())
-    }
-
-    pub fn queue_create_text_element(
-        &mut self,
-        document: &DocumentModel,
-        center: Point<f64>,
-        text_content: impl Into<String>,
-        layout: TextLayoutSize,
-    ) -> Result<Option<EditorCommand>, ErrorCode> {
-        let text_content = text_content.into();
-        if text_content.trim().is_empty() {
-            return Ok(None);
-        }
-        let layout = validate_text_layout_size(layout)?;
-        let mut text = TextData {
-            center,
-            text: text_content,
-            ..self.state.default_text.clone()
-        };
-        // Fixed-width creation keeps the configured wrap rectangle; the
-        // measured ink joins the element either way.
-        text = if text.auto_resize {
-            text_with_measured_layout(&text, layout)?
-        } else {
-            text_with_measured_ink(&text, layout)?
-        };
-        validate_text(&text)?;
-        let id = document.peek_next_element_id();
-        let mut transaction = Transaction::new("create text");
-        transaction.insert_text(id, ElementMeta::default(), text);
-        Ok(Some(EditorCommand::ApplyTransaction(
-            ApplyTransactionCommand::with_history_undo_snapshot(
-                transaction,
-                self.capture_document_sync_snapshot(document),
-            )
-            .selecting_created(id),
-        )))
     }
 
     pub(crate) fn serial_number_cursor_preview(
@@ -1528,7 +1491,7 @@ impl Editor {
     /// geometry because only the host can measure text; until the measured
     /// layout is applied, the painted fill bubble outruns the item bounds used
     /// for incremental dirty regions.
-    pub fn serial_number_label_layout_request(
+    pub(crate) fn serial_number_label_layout_request(
         &self,
         document: &DocumentModel,
     ) -> Option<SerialNumberLabelLayoutRequest> {
@@ -1553,7 +1516,7 @@ impl Editor {
     /// layout is stored unconditionally, with the center following the pinned
     /// alignment edge: a label that does not auto-resize must still receive the
     /// measurement, exactly like the floating toolbar's Create Text path.
-    pub fn apply_serial_number_label_layout(
+    pub(crate) fn apply_serial_number_label_layout(
         &mut self,
         document: &DocumentModel,
         text_id: ElementId,
@@ -2177,7 +2140,7 @@ mod line_creation_tests {
         let mut document = DocumentModel::new();
         let id = document.peek_next_element_id();
         let mut editor = Editor::new(EngineConfig::default()).unwrap();
-        editor.set_active_tool(ActiveTool::Filter).unwrap();
+        editor.set_active_tool(ActiveTool::RectangleFilter).unwrap();
         editor.state.interaction = InteractionState::CreatingRectangle(CreateRectangleState {
             stroke_rendering_seed: 0,
             pointer_id: 7,

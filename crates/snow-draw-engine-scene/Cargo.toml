@@ -7,6 +7,10 @@ license.workspace = true
 [lints]
 workspace = true
 
+[features]
+default = ["retained"]
+retained = []
+
 [dependencies]
 snow-draw-engine-core = { path = "../snow-draw-engine-core" }
 snow-draw-engine-document = { path = "../snow-draw-engine-document" }

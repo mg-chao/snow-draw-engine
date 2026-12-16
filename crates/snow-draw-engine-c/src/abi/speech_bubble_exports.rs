@@ -77,36 +77,6 @@ pub unsafe extern "C" fn snow_viewport_get_speech_bubble_text_target(
 /// # Safety
 /// Handles must be live and outputs writable.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn snow_viewport_take_speech_bubble_text_edit_request(
-    runtime: SnowRuntime,
-    viewport: SnowViewport,
-    out_owner: *mut SnowElementId,
-    out_requested: *mut u8,
-) -> SnowError {
-    ffi_error(|| {
-        if out_owner.is_null() || out_requested.is_null() {
-            return SnowError::InvalidArgument;
-        }
-        ffi_status(with_runtime_viewport_mut(
-            runtime,
-            viewport,
-            |engine, id| {
-                let target = engine
-                    .take_speech_bubble_text_edit_request(id)
-                    .map_err(SnowError::from)?;
-                write_out(out_requested, u8::from(target.is_some()));
-                write_out(
-                    out_owner,
-                    target.map(snow_element_id_from_rust).unwrap_or_default(),
-                );
-                Ok(())
-            },
-        ))
-    })
-}
-/// # Safety
-/// Handles must be live and outputs writable.
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn snow_viewport_take_speech_bubble_text_edit_target(
     runtime: SnowRuntime,
     viewport: SnowViewport,

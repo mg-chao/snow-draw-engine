@@ -283,13 +283,16 @@ fn speech_bubble_creation_selects_owner_and_requests_edit_for_all_shapes() {
         assert_eq!(body(&engine, owner).body.highlight_shape, shape);
         assert_eq!(
             engine
-                .take_speech_bubble_text_edit_request(viewport)
-                .unwrap(),
+                .take_speech_bubble_text_edit_target(viewport)
+                .unwrap()
+                .unwrap()
+                .0
+                .bubble_id,
             Some(owner)
         );
         assert_eq!(
             engine
-                .take_speech_bubble_text_edit_request(viewport)
+                .take_speech_bubble_text_edit_target(viewport)
                 .unwrap(),
             None
         );

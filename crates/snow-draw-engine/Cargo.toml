@@ -7,6 +7,10 @@ license.workspace = true
 [lints]
 workspace = true
 
+[features]
+default = ["retained"]
+retained = ["snow-draw-engine-scene/retained"]
+
 [dependencies]
 snow-draw-engine-core = { path = "../snow-draw-engine-core" }
 snow-draw-engine-display = { path = "../snow-draw-engine-display" }
@@ -14,7 +18,7 @@ snow-draw-engine-document = { path = "../snow-draw-engine-document" }
 snow-draw-engine-editor = { path = "../snow-draw-engine-editor" }
 snow-draw-engine-interaction = { path = "../snow-draw-engine-interaction" }
 snow-draw-engine-model = { path = "../snow-draw-engine-model" }
-snow-draw-engine-scene = { path = "../snow-draw-engine-scene" }
+snow-draw-engine-scene = { path = "../snow-draw-engine-scene", default-features = false }
 serde = { version = "1.0", features = ["derive"] }
 # History replay recomputes derived labels and compares their saved geometry exactly.
 serde_json = { version = "1.0", features = ["float_roundtrip"] }

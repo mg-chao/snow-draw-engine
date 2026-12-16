@@ -4,6 +4,7 @@ use std::sync::Arc;
 use super::*;
 
 impl Engine {
+    #[cfg(feature = "retained")]
     pub(crate) fn invalidate_retained_viewports(&mut self) {
         for slot in self.viewports.values_mut() {
             if let Some(retained) = &mut slot.retained {
@@ -11,6 +12,7 @@ impl Engine {
             }
         }
     }
+
     /// Defer presentation composition until the host has supplied text metrics.
     /// Document/editor queries remain current; patches remain at the previous
     /// published cursor. Scopes nest and must be balanced, including on errors.
@@ -61,22 +63,29 @@ impl Engine {
     }
 
     pub fn create_viewport(&mut self, config: ViewportConfig) -> Result<ViewportId, ErrorCode> {
-        self.create_viewport_with_retention(config, false)
+        self.register_viewport(config, ViewportSlot::default())
     }
 
     /// Create an uncropped, lazily composed viewport for retained renderers.
     /// Consume this viewport through `acquire_retained_scene_delta`.
+    #[cfg(feature = "retained")]
     pub fn create_retained_viewport(
         &mut self,
         config: ViewportConfig,
     ) -> Result<ViewportId, ErrorCode> {
-        self.create_viewport_with_retention(config, true)
+        self.register_viewport(
+            config,
+            ViewportSlot {
+                retained: Some(Default::default()),
+                ..ViewportSlot::default()
+            },
+        )
     }
 
-    fn create_viewport_with_retention(
+    fn register_viewport(
         &mut self,
         config: ViewportConfig,
-        retained: bool,
+        slot: ViewportSlot,
     ) -> Result<ViewportId, ErrorCode> {
         if !self.session_config_seeded {
             self.editor.set_config(config.engine)?;
@@ -85,16 +94,7 @@ impl Engine {
 
         let id = ViewportId(self.next_viewport_id);
         self.next_viewport_id = self.next_viewport_id.wrapping_add(1);
-        self.viewports.insert(
-            id,
-            ViewportSlot {
-                view: EditorViewportState::default(),
-                composer: ViewportComposer::new(),
-                retained: retained.then(|| {
-                    std::cell::RefCell::new(snow_draw_engine_scene::RetainedSceneComposer::new())
-                }),
-            },
-        );
+        self.viewports.insert(id, slot);
         self.refresh_viewport(id)?;
         Ok(id)
     }
@@ -156,6 +156,7 @@ impl Engine {
         id: ViewportId,
         cursor: Option<PatchCursor>,
     ) -> Result<Arc<ViewportPatch>, ErrorCode> {
+        #[cfg(feature = "retained")]
         if self.viewport_slot(id)?.retained.is_some() {
             return Err(ErrorCode::InvalidState);
         }
@@ -165,6 +166,7 @@ impl Engine {
     /// Obtain all document content on reset, or sparse ID-keyed updates since
     /// `cursor`. Camera/overlay changes never rebuild committed scene nodes.
     /// End any presentation-update scope before publishing a frame.
+    #[cfg(feature = "retained")]
     pub fn acquire_retained_scene_delta(
         &self,
         id: ViewportId,
@@ -180,6 +182,7 @@ impl Engine {
             .acquire(cursor))
     }
 
+    #[cfg(feature = "retained")]
     pub fn retained_scene_diagnostics(
         &self,
         id: ViewportId,
@@ -193,6 +196,7 @@ impl Engine {
             .diagnostics())
     }
 
+    #[cfg(feature = "retained")]
     fn prepare_retained_viewport(&self, id: ViewportId) -> Result<(), ErrorCode> {
         if self.presentation_update_depth != 0 {
             return Err(ErrorCode::InvalidState);
@@ -220,6 +224,7 @@ impl Engine {
             self.pending_viewports.insert(id);
             return Ok(MutationResult::default());
         }
+        #[cfg(feature = "retained")]
         if self.viewport_slot(id)?.retained.is_some() {
             return Ok(MutationResult {
                 changed_viewports: vec![id],
@@ -235,6 +240,7 @@ impl Engine {
     pub(super) fn refresh_viewport(&mut self, id: ViewportId) -> Result<(), ErrorCode> {
         let use_preview = self.displayed_style_preview(id).is_some();
         let slot = self.viewports.get_mut(&id).ok_or(ErrorCode::NotFound)?;
+        #[cfg(feature = "retained")]
         if slot.retained.is_some() {
             return Ok(());
         }

@@ -419,8 +419,6 @@ impl DocumentDelta {
     }
 }
 
-pub type ChangeSet = DocumentDelta;
-
 #[derive(Clone, Debug, PartialEq)]
 pub struct ApplyResult {
     pub document_revision: DocumentRevision,

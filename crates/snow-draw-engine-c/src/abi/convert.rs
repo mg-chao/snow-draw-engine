@@ -10,10 +10,10 @@ use snow_draw_engine::{
     DisplayTextVerticalAlign, DistanceStyle, DistanceUnit, ElementId, EngineConfig, FillStyle,
     FilterStyle, GridConfig, HistoryState, InputEvent, InteractionOutput, KeyCode, KeyEvent,
     KeyEventType, Modifiers, Point, PointerButton, PointerButtons, PointerCaptureCommand,
-    PointerDevice, PointerEvent, PointerEventType, RectangleShapeStyle, RuntimeConfig,
-    SerialNumberStyle, SerialNumberType, ShapeKind, ShapeStyle, SnapConfig, SpotlightConfig,
-    StrokeStyle, StyleDefaults, StyleToolbarSource, TextElementInfo, TextHorizontalAlign,
-    TextLayoutOverride, TextLayoutSize, TextStyle, TextVerticalAlign, Vector2, WatermarkConfig,
+    PointerDevice, PointerEvent, PointerEventType, RuntimeConfig, SerialNumberStyle,
+    SerialNumberType, ShapeKind, ShapeStyle, SnapConfig, SpotlightConfig, StrokeStyle,
+    StyleDefaults, StyleToolbarSource, TextElementInfo, TextHorizontalAlign, TextLayoutOverride,
+    TextLayoutSize, TextStyle, TextVerticalAlign, Vector2, WatermarkConfig,
     WatermarkTemplateApplicationTime, WheelDeltaKind, WheelEvent, ZoomFocus, normalize_font_family,
 };
 use snow_draw_engine_document::CanvasAxes;
@@ -338,9 +338,12 @@ fn snow_arrow_point_from_path_point(point: [f64; 2]) -> SnowArrowPoint {
 pub(crate) fn snow_arrow_path_commands_from_rust(
     commands: &[ArrowPathCommand],
 ) -> Vec<SnowArrowPathCommand> {
-    commands
-        .iter()
-        .map(|command| match *command {
+    commands.iter().map(SnowArrowPathCommand::from).collect()
+}
+
+impl From<&ArrowPathCommand> for SnowArrowPathCommand {
+    fn from(command: &ArrowPathCommand) -> Self {
+        match *command {
             ArrowPathCommand::MoveTo { point } => SnowArrowPathCommand {
                 kind: SnowArrowPathCommandKind::MoveTo,
                 point: snow_arrow_point_from_path_point(point),
@@ -368,8 +371,8 @@ pub(crate) fn snow_arrow_path_commands_from_rust(
                 control2: snow_arrow_point_from_path_point(control_2),
                 ..SnowArrowPathCommand::default()
             },
-        })
-        .collect()
+        }
+    }
 }
 
 fn snow_arrowhead_primitive_kind_from_rust(
@@ -677,39 +680,10 @@ impl From<SnowSnapConfig> for SnapConfig {
     }
 }
 
-impl From<SnapConfig> for SnowSnapConfig {
-    fn from(value: SnapConfig) -> Self {
-        Self {
-            enabled: u8::from(value.enabled),
-            enable_point_snaps: u8::from(value.enable_point_snaps),
-            enable_gap_snaps: u8::from(value.enable_gap_snaps),
-            show_guides: u8::from(value.show_guides),
-            show_gap_size: u8::from(value.show_gap_size),
-            reserved0: [0; 3],
-            distance: value.distance,
-            line_color: value.line_color.into(),
-            line_width: value.line_width,
-            marker_size: value.marker_size,
-            gap_dash_length: value.gap_dash_length,
-            gap_dash_gap: value.gap_dash_gap,
-        }
-    }
-}
-
 impl From<SnowGridConfig> for GridConfig {
     fn from(value: SnowGridConfig) -> Self {
         Self {
             enabled: value.enabled != 0,
-            size: value.size,
-        }
-    }
-}
-
-impl From<GridConfig> for SnowGridConfig {
-    fn from(value: GridConfig) -> Self {
-        Self {
-            enabled: u8::from(value.enabled),
-            reserved0: [0; 7],
             size: value.size,
         }
     }
@@ -726,34 +700,36 @@ impl From<CornerRadii> for SnowCornerRadii {
     }
 }
 
-pub(crate) fn symbol_type_from_c(raw: u32) -> Result<snow_draw_engine::SymbolType, SnowError> {
-    use snow_draw_engine::SymbolType;
-    match raw {
-        0 => Ok(SymbolType::Bracket),
-        1 => Ok(SymbolType::CheckMark),
-        2 => Ok(SymbolType::Cross),
-        _ => Err(SnowError::InvalidArgument),
+impl TryFrom<SnowBracketStyle> for BracketStyle {
+    type Error = SnowError;
+
+    fn try_from(value: SnowBracketStyle) -> Result<Self, Self::Error> {
+        use snow_draw_engine::SymbolType;
+        Ok(Self {
+            symbol_type: match value.symbol_type {
+                0 => SymbolType::Bracket,
+                1 => SymbolType::CheckMark,
+                2 => SymbolType::Cross,
+                _ => return Err(SnowError::InvalidArgument),
+            },
+            symbol_width: value.symbol_width,
+            stroke: value.stroke.into(),
+            stroke_width: value.stroke_width,
+        })
     }
 }
 
-impl From<SnowBracketStyle> for BracketStyle {
-    fn from(value: SnowBracketStyle) -> Self {
-        Self {
-            symbol_width: BracketStyle::default().symbol_width,
-            symbol_type: Default::default(),
-            stroke: value.stroke.into(),
-            stroke_width: value.stroke_width,
-        }
-    }
-}
 impl From<BracketStyle> for SnowBracketStyle {
     fn from(value: BracketStyle) -> Self {
         Self {
+            symbol_type: value.symbol_type as u32,
+            symbol_width: value.symbol_width,
             stroke: value.stroke.into(),
             stroke_width: value.stroke_width,
         }
     }
 }
+
 impl Default for SnowBracketStyle {
     fn default() -> Self {
         BracketStyle::default().into()
@@ -933,84 +909,6 @@ impl From<FilterStyle> for SnowFilterStyle {
             strength: value.strength,
             opacity: value.opacity,
             stroke_width: value.stroke_width,
-        }
-    }
-}
-
-impl From<SnowRectangleShapeStyle> for RectangleShapeStyle {
-    fn from(value: SnowRectangleShapeStyle) -> Self {
-        Self {
-            fill: value.fill.into(),
-            fill_style: snow_fill_style_to_rust(value.fill_style),
-            stroke: value.stroke.into(),
-            stroke_width: value.stroke_width,
-            stroke_style: snow_stroke_style_to_rust(value.stroke_style),
-            stroke_rendering_style: snow_stroke_rendering_style_to_rust(
-                value.stroke_rendering_style,
-            ),
-            corner_radii: value.corner_radii.into(),
-            shape: snow_draw_engine::HighlightShape::Rectangle,
-        }
-    }
-}
-
-impl From<RectangleShapeStyle> for SnowRectangleShapeStyle {
-    fn from(value: RectangleShapeStyle) -> Self {
-        Self {
-            fill: value.fill.into(),
-            fill_style: snow_document_fill_style_from_rust(value.fill_style),
-            stroke: value.stroke.into(),
-            stroke_width: value.stroke_width,
-            stroke_style: snow_stroke_style_from_rust(value.stroke_style),
-            stroke_rendering_style: snow_stroke_rendering_style_from_rust(
-                value.stroke_rendering_style,
-            ),
-            corner_radii: value.corner_radii.into(),
-        }
-    }
-}
-
-impl From<SnowArrowStyle> for snow_draw_engine::ArrowStyle {
-    fn from(value: SnowArrowStyle) -> Self {
-        Self {
-            stroke: value.stroke.into(),
-            stroke_width: value.stroke_width,
-            start_arrowhead: snow_arrowhead_to_rust(value.start_arrowhead),
-            end_arrowhead: snow_arrowhead_to_rust(value.end_arrowhead),
-            stroke_style: snow_stroke_style_to_rust(value.stroke_style),
-            stroke_rendering_style: snow_stroke_rendering_style_to_rust(
-                value.stroke_rendering_style,
-            ),
-            arrow_type: snow_arrow_type_to_rust(value.arrow_type),
-            arrow_shaft_type: snow_arrow_shaft_type_to_rust(value.arrow_shaft_type),
-            arrow_ratio: snow_draw_engine_core::arrow::normalize_arrow_ratio(value.arrow_ratio),
-            arrow_outline_color: value.arrow_outline_color.into(),
-            arrow_outline_width: snow_draw_engine_core::arrow::normalize_arrow_outline_width(
-                value.arrow_outline_width,
-            ),
-        }
-    }
-}
-
-impl From<snow_draw_engine::ArrowStyle> for SnowArrowStyle {
-    fn from(value: snow_draw_engine::ArrowStyle) -> Self {
-        Self {
-            stroke: value.stroke.into(),
-            stroke_width: value.stroke_width,
-            start_arrowhead: snow_arrowhead_from_rust(value.start_arrowhead),
-            end_arrowhead: snow_arrowhead_from_rust(value.end_arrowhead),
-            stroke_style: snow_stroke_style_from_rust(value.stroke_style),
-            stroke_rendering_style: snow_stroke_rendering_style_from_rust(
-                value.stroke_rendering_style,
-            ),
-            arrow_type: snow_arrow_type_from_rust(value.arrow_type),
-            arrow_shaft_type: snow_arrow_shaft_type_from_rust(value.arrow_shaft_type),
-            arrow_ratio: snow_draw_engine_core::arrow::normalize_arrow_ratio(value.arrow_ratio),
-            arrow_outline_color: value.arrow_outline_color.into(),
-            arrow_outline_width: snow_draw_engine_core::arrow::normalize_arrow_outline_width(
-                value.arrow_outline_width,
-            ),
-            reserved0: [0; 4],
         }
     }
 }
@@ -1290,17 +1188,6 @@ unsafe fn runtime_style_default_enums_are_valid(defaults: *const SnowStyleDefaul
     }
 }
 
-pub(crate) fn runtime_config_with_symbol(
-    config: Option<&SnowRuntimeConfig>,
-    symbol_type: u32,
-    symbol_width: f64,
-) -> Result<RuntimeConfig, SnowError> {
-    let mut config = runtime_config_from_c(config)?;
-    config.style_defaults.editor.bracket.symbol_width = symbol_width;
-    config.style_defaults.editor.bracket.symbol_type = symbol_type_from_c(symbol_type)?;
-    Ok(config)
-}
-
 pub(crate) fn runtime_config_from_c(
     config: Option<&SnowRuntimeConfig>,
 ) -> Result<RuntimeConfig, SnowError> {
@@ -1363,7 +1250,7 @@ pub(crate) fn runtime_config_from_c(
                 brush_eraser: defaults.brush_eraser.into(),
                 distance: defaults.distance.into(),
                 angle: defaults.angle.into(),
-                bracket: defaults.bracket.into(),
+                bracket: defaults.bracket.try_into()?,
                 magnifier: defaults.magnifier.into(),
                 speech_bubble: ShapeStyle::from(defaults.speech_bubble).rectangle_shape_style(),
                 text: TextStyle {
@@ -1511,35 +1398,16 @@ impl From<snow_draw_engine::MagnifierStyle> for SnowMagnifierStyle {
 
 impl From<StyleDefaults> for SnowStyleDefaults {
     fn from(value: StyleDefaults) -> Self {
-        let rectangle = value.editor.rectangle;
         let arrow = value.editor.arrow;
-        let rectangle_shape = SnowShapeStyle {
-            fill: rectangle.fill.into(),
-            fill_style: snow_document_fill_style_from_rust(rectangle.fill_style),
-            stroke: rectangle.stroke.into(),
-            stroke_width: rectangle.stroke_width,
-            stroke_style: snow_stroke_style_from_rust(match rectangle.stroke_style {
-                StrokeStyle::Solid => StrokeStyle::Solid,
-                StrokeStyle::Dashed => StrokeStyle::Dashed,
-                StrokeStyle::Dotted => StrokeStyle::Dotted,
-            }),
-            corner_radii: rectangle.corner_radii.into(),
-            shape: match rectangle.shape {
-                snow_draw_engine::HighlightShape::Rectangle => SnowRectangleShape::Rectangle,
-                snow_draw_engine::HighlightShape::Ellipse => SnowRectangleShape::Ellipse,
-                snow_draw_engine::HighlightShape::Diamond => SnowRectangleShape::Diamond,
-                snow_draw_engine::HighlightShape::ThoughtBubble => {
-                    SnowRectangleShape::ThoughtBubble
-                }
-            },
-            ..SnowShapeStyle::default()
-        };
         let arrow_shape = SnowShapeStyle {
             stroke: arrow.stroke.into(),
             stroke_width: arrow.stroke_width,
             start_arrowhead: snow_arrowhead_from_rust(arrow.start_arrowhead),
             end_arrowhead: snow_arrowhead_from_rust(arrow.end_arrowhead),
             stroke_style: snow_stroke_style_from_rust(arrow.stroke_style),
+            stroke_rendering_style: snow_stroke_rendering_style_from_rust(
+                arrow.stroke_rendering_style,
+            ),
             arrow_type: snow_arrow_type_from_rust(arrow.arrow_type),
             arrow_shaft_type: snow_arrow_shaft_type_from_rust(arrow.arrow_shaft_type),
             arrow_ratio: snow_draw_engine_core::arrow::normalize_arrow_ratio(arrow.arrow_ratio),
@@ -1550,7 +1418,7 @@ impl From<StyleDefaults> for SnowStyleDefaults {
             ..SnowShapeStyle::default()
         };
         Self {
-            rectangle: rectangle_shape,
+            rectangle: ShapeStyle::from_rectangle_shape_style(value.editor.rectangle).into(),
             arrow: arrow_shape,
             line: value.editor.line.into(),
             free_draw: value.editor.free_draw.into(),
@@ -2232,6 +2100,12 @@ mod tests {
             a: 0,
         };
         expected.editor.rectangle.stroke_width = 3.0;
+        expected.editor.rectangle.stroke_rendering_style =
+            snow_draw_engine::StrokeRenderingStyle::Artist;
+        expected.editor.arrow.stroke_rendering_style =
+            snow_draw_engine::StrokeRenderingStyle::Cartoonist;
+        expected.editor.bracket.symbol_type = snow_draw_engine::SymbolType::CheckMark;
+        expected.editor.bracket.symbol_width = 53.0;
         expected.editor.arrow.stroke_width = 4.0;
         expected.editor.arrow.arrow_ratio = 2.3;
         expected.editor.line.stroke_width = 5.0;
@@ -2429,9 +2303,6 @@ mod stroke_rendering_tests {
         };
         let native: ShapeStyle = source.into();
         assert_eq!(SnowShapeStyle::from(native), source);
-        let arrow = native.arrow_style();
-        let ffi = SnowArrowStyle::from(arrow);
-        assert_eq!(snow_draw_engine::ArrowStyle::from(ffi), arrow);
         let invalid = SnowShapeStyle {
             arrow_outline_width: 80.0,
             ..source
