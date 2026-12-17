@@ -1063,7 +1063,10 @@ mod tests {
         };
 
         assert_eq!(
-            text_paint_bounds(&text_paint_geometry_from_display_item(&display)),
+            text_paint_bounds(
+                &text_paint_geometry_from_display_item(&display),
+                &display.text
+            ),
             text_bounds(&text)
         );
     }

@@ -419,9 +419,10 @@ fn compose_scene_candidates(
     );
     items.retain(|item| match item {
         SceneDisplayItem::Text(text) => bounds_visible(
-            snow_draw_engine_document::text_paint_bounds(&text_paint_geometry_from_display_item(
-                text,
-            )),
+            snow_draw_engine_document::text_paint_bounds(
+                &text_paint_geometry_from_display_item(text),
+                &text.text,
+            ),
             viewport,
         ),
         _ => true,

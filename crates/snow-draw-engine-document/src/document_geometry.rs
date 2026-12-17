@@ -4,6 +4,7 @@ use crate::{
     TextData, TextHorizontalAlign, TextLayoutRect, TextLayoutSize, TextVerticalAlign,
     arrow_is_degenerate, validate_arrow, validate_free_draw,
 };
+use icu_properties::{CodePointMapData, props::BidiClass};
 use snow_draw_engine_core::{
     ColorRgba8, CornerRadii, DrawRect, ErrorCode, Point, rotated_rect_extents,
 };
@@ -403,9 +404,8 @@ pub struct TextPaintGeometry {
     pub width: f64,
     pub height: f64,
     pub rotation: f64,
-    /// Painted ink size (widest line × laid-out height), resolved to at least
-    /// the item size when the host has not measured it. The painter paints the
-    /// background pill per line inside this box, aligned per the fields below.
+    /// Measured ink size (widest line × laid-out height), falling back to the item size
+    /// before the host measures it.
     pub content_width: f64,
     pub content_height: f64,
     pub horizontal_align: TextHorizontalAlign,
@@ -829,9 +829,42 @@ pub fn text_paint_outset(text: &TextPaintGeometry) -> (f64, f64) {
     )
 }
 
-pub fn text_paint_bounds(text: &TextPaintGeometry) -> DrawRect {
+fn has_right_to_left_paragraph(content: &str) -> bool {
+    if content.is_ascii() {
+        return false;
+    }
+    // QTextCursor splits plain text into blocks at these separators. QTextBlock
+    // resolves each block's direction from its first strong character.
+    let bidi = CodePointMapData::<BidiClass>::new();
+    content
+        .split(['\n', '\r', '\u{2029}', '\u{fdd0}', '\u{fdd1}'])
+        .any(|paragraph| {
+            paragraph
+                .chars()
+                .find_map(|character| match bidi.get(character) {
+                    BidiClass::LeftToRight => Some(false),
+                    BidiClass::RightToLeft | BidiClass::ArabicLetter => Some(true),
+                    _ => None,
+                })
+                == Some(true)
+        })
+}
+
+/// Covers both aligned edges when some paragraphs resolve to right-to-left.
+pub fn text_paint_bounds(text: &TextPaintGeometry, content: &str) -> DrawRect {
     let (paint_outset_x, paint_outset_y) = text_paint_outset(text);
-    text_bounds_with_outset(text, paint_outset_x, paint_outset_y)
+    let mut paint = *text;
+    let width_slack = paint.width - paint.content_width;
+    if paint.horizontal_align != TextHorizontalAlign::Center
+        && width_slack != 0.0
+        && has_right_to_left_paragraph(content)
+    {
+        // The same side alignment can place rows at either edge. Enclose both
+        // positions of the measured box before applying the item's rotation.
+        paint.horizontal_align = TextHorizontalAlign::Center;
+        paint.content_width += width_slack.abs();
+    }
+    text_bounds_with_outset(&paint, paint_outset_x, paint_outset_y)
 }
 
 fn text_bounds_with_outset(text: &TextPaintGeometry, outset_x: f64, outset_y: f64) -> DrawRect {
@@ -851,7 +884,7 @@ fn text_bounds_with_outset(text: &TextPaintGeometry, outset_x: f64, outset_y: f6
 }
 
 pub fn text_bounds(text: &TextData) -> DrawRect {
-    text_paint_bounds(&TextPaintGeometry::from_text(text))
+    text_paint_bounds(&TextPaintGeometry::from_text(text), &text.text)
 }
 
 pub fn serial_paint_bounds(serial: &SerialPaintGeometry) -> DrawRect {
@@ -1820,10 +1853,10 @@ mod tests {
         assert!(text_fill_outset(&text).0 > 0.0);
         text.fill_style = FillStyle::Border;
         assert_eq!(text_fill_outset(&text), (0.0, 0.0));
-        let bounds = text_paint_bounds(&text);
+        let bounds = text_paint_bounds(&text, "text");
         text.fill_style = FillStyle::Solid;
         text.fill.a = 0;
-        assert_eq!(text_paint_bounds(&text), bounds);
+        assert_eq!(text_paint_bounds(&text, "text"), bounds);
     }
 
     use super::*;
@@ -2144,7 +2177,7 @@ mod tests {
         assert!((outset_x - line_height * 0.32).abs() < 1e-9);
         assert!((outset_y - line_height * 0.1).abs() < 1e-9);
 
-        let bounds = text_paint_bounds(&geometry);
+        let bounds = text_paint_bounds(&geometry, "text");
         assert!((bounds.min_x - (130.0 - 40.0 - outset_x)).abs() < 1e-9);
         assert!((bounds.max_x - (130.0 + 40.0 + outset_x)).abs() < 1e-9);
         assert!((bounds.max_y - (10.0 + 20.0 + outset_y)).abs() < 1e-9);
@@ -2301,11 +2334,31 @@ mod tests {
         geometry.vertical_align = TextVerticalAlign::Top;
         let (_, fill_outset_y) = text_fill_outset(&geometry);
 
-        let bounds = text_paint_bounds(&geometry);
+        let bounds = text_paint_bounds(&geometry, "text");
         // Top-left aligned content: the pill hugs the top-left of the item
         // rectangle, so its bottom sits at item top + content height + padding.
         assert!((bounds.max_y - (100.0 - 20.0 + 20.0 + fill_outset_y)).abs() < 1e-9);
         assert!(bounds.max_y < 100.0 + 20.0 + fill_outset_y);
+    }
+
+    #[test]
+    fn mixed_direction_text_paint_bounds_cover_both_aligned_edges() {
+        let mut geometry = centered_text_geometry(100.0, 100.0, 80.0, 40.0);
+        geometry.content_width = 30.0;
+        geometry.content_height = 20.0;
+        geometry.rotation = 0.7;
+        let (outset_x, outset_y) = text_paint_outset(&geometry);
+        let mut full = geometry;
+        full.content_width = geometry.width;
+        let expected = text_bounds_with_outset(&full, outset_x, outset_y);
+        for align in [TextHorizontalAlign::Left, TextHorizontalAlign::Right] {
+            geometry.horizontal_align = align;
+            assert_eq!(text_paint_bounds(&geometry, "ii\nשלום"), expected);
+            assert_eq!(text_paint_bounds(&geometry, "ii\u{2029}שלום"), expected);
+            let aligned = text_bounds_with_outset(&geometry, outset_x, outset_y);
+            assert_eq!(text_paint_bounds(&geometry, "ii שלום"), aligned);
+            assert_eq!(text_paint_bounds(&geometry, "ii\n你好"), aligned);
+        }
     }
 
     #[test]

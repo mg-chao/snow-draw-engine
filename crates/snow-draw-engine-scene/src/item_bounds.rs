@@ -214,12 +214,10 @@ fn draw_path_geometry_bounds(
 }
 
 fn draw_text_bounds(frame_view: FrameView, item: &TextDisplayItem) -> Option<DirtyRegion> {
-    // Consume the published paint bounds (aligned content box + fill padding +
-    // stroke halo). Reconstructing from the wrap rectangle would miss overflow
-    // ink and over-invalidate wrapped labels.
+    // Use the same paragraph direction, fill padding, and stroke halo as culling.
     draw_document_bounds(
         frame_view,
-        text_paint_bounds(&text_paint_geometry_from_display_item(item)),
+        text_paint_bounds(&text_paint_geometry_from_display_item(item), &item.text),
     )
 }
 

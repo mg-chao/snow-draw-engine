@@ -1469,8 +1469,8 @@ SnowError snow_runtime_create_from_drawing(const uint8_t* bytes, size_t size,
 /* Fill-pill padding only. The host text painter must consume this instead of
    measuring its own padding so the painted edge matches the dirty regions. */
 SnowTextPaintOutset snow_scene_text_fill_outset(const SnowSceneDisplayItem* item);
-/* Conservative document-space ink bounds (aligned content box + fill padding +
-   stroke halo) for dirty regions and culling. */
+/* Conservative document-space ink bounds, including paragraph direction, fill padding,
+   and stroke halo. A non-null text_utf8 must point to text_utf8_len readable bytes. */
 SnowTextPaintBounds snow_scene_text_paint_bounds(const SnowSceneDisplayItem* item);
 
 /* Document-space bounds of the lens, source outline and Gradient connection.

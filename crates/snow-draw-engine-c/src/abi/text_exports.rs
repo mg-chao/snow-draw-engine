@@ -855,12 +855,11 @@ pub unsafe extern "C" fn snow_scene_text_fill_outset(
     })
 }
 
-/// Conservative document-space ink bounds of a text item: the aligned content
-/// box expanded by the fill padding and the text stroke halo. Host dirty
-/// regions and visibility culling consume this instead of reconstructing the
-/// arithmetic, so they cannot drift from the engine's bounds.
+/// Conservative document-space ink bounds, including paragraph direction, fill padding
+/// and stroke halo. Host dirty regions and visibility culling share the engine's bounds.
 /// # Safety
 /// `item` may be null; non-null pointers must reference a readable display item.
+/// A non-null `text_utf8` must point to `text_utf8_len` readable bytes.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn snow_scene_text_paint_bounds(
     item: *const SnowSceneDisplayItem,
@@ -872,7 +871,17 @@ pub unsafe extern "C" fn snow_scene_text_paint_bounds(
         if item.kind != SnowSceneDisplayItemKind::Text {
             return SnowTextPaintBounds::default();
         }
-        let bounds = text_paint_bounds(&text_paint_geometry_from_c(item));
+        let content = if item.text_utf8.is_null() || item.text_utf8_len == 0 {
+            &[]
+        } else {
+            unsafe {
+                std::slice::from_raw_parts(item.text_utf8.cast(), item.text_utf8_len as usize)
+            }
+        };
+        let bounds = text_paint_bounds(
+            &text_paint_geometry_from_c(item),
+            &String::from_utf8_lossy(content),
+        );
         SnowTextPaintBounds {
             min_x: bounds.min_x,
             min_y: bounds.min_y,
