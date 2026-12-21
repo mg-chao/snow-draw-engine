@@ -1526,6 +1526,7 @@ pub(crate) fn snow_active_tool_to_rust(value: SnowActiveTool) -> ActiveTool {
         SnowActiveTool::AutoFilter => ActiveTool::AutoFilter,
         SnowActiveTool::RectangleEraser => ActiveTool::RectangleEraser,
         SnowActiveTool::BrushEraser => ActiveTool::BrushEraser,
+        SnowActiveTool::SmartEraser => ActiveTool::SmartEraser,
         SnowActiveTool::Distance => ActiveTool::Distance,
         SnowActiveTool::Angle => ActiveTool::Angle,
         SnowActiveTool::Bracket => ActiveTool::Bracket,
@@ -1553,6 +1554,7 @@ pub(crate) fn snow_active_tool_from_rust(value: ActiveTool) -> SnowActiveTool {
         ActiveTool::AutoFilter => SnowActiveTool::AutoFilter,
         ActiveTool::RectangleEraser => SnowActiveTool::RectangleEraser,
         ActiveTool::BrushEraser => SnowActiveTool::BrushEraser,
+        ActiveTool::SmartEraser => SnowActiveTool::SmartEraser,
         ActiveTool::Distance => SnowActiveTool::Distance,
         ActiveTool::Angle => SnowActiveTool::Angle,
         ActiveTool::Bracket => SnowActiveTool::Bracket,
@@ -1565,7 +1567,7 @@ pub(crate) fn snow_active_tool_from_rust(value: ActiveTool) -> SnowActiveTool {
 }
 
 pub(crate) fn snow_active_tool_mask_to_rust(value: u64) -> u64 {
-    const TOOLS: [SnowActiveTool; 22] = [
+    const TOOLS: [SnowActiveTool; 23] = [
         SnowActiveTool::Select,
         SnowActiveTool::Shape,
         SnowActiveTool::Arrow,
@@ -1583,6 +1585,7 @@ pub(crate) fn snow_active_tool_mask_to_rust(value: u64) -> u64 {
         SnowActiveTool::AutoFilter,
         SnowActiveTool::RectangleEraser,
         SnowActiveTool::BrushEraser,
+        SnowActiveTool::SmartEraser,
         SnowActiveTool::Distance,
         SnowActiveTool::Angle,
         SnowActiveTool::Bracket,

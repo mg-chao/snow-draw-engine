@@ -784,6 +784,69 @@ fn eraser_filters_direct_and_imported_arrow_bindings_are_rejected_atomically() {
 }
 
 #[test]
+fn smart_eraser_creates_smart_erase_without_changing_mosaic_defaults() {
+    let (mut engine, viewport) = fixture(ActiveTool::RectangleFilter);
+    let style = FilterStyle {
+        solid_fill: true,
+        strength: 0.83,
+        opacity: 0.73,
+        ..Default::default()
+    };
+    engine
+        .set_viewport_filter_creation_style(
+            viewport,
+            style,
+            snow_draw_engine_editor::FILTER_STYLE_PROPERTY_ALL,
+            ActiveTool::RectangleFilter,
+        )
+        .unwrap();
+    let before = engine
+        .viewport_style_toolbar_state(viewport)
+        .unwrap()
+        .filter_style;
+    engine
+        .set_viewport_active_tool(viewport, ActiveTool::SmartEraser)
+        .unwrap();
+    let check_mode = |engine: &Engine| {
+        assert_eq!(
+            engine.viewport_active_tool(viewport).unwrap(),
+            ActiveTool::SmartEraser
+        );
+        assert_eq!(
+            engine
+                .viewport_style_toolbar_state(viewport)
+                .unwrap()
+                .source,
+            crate::StyleToolbarSource::DefaultRectangleEraser
+        );
+    };
+    check_mode(&engine);
+    gesture(&mut engine, viewport, (300.0, 200.0), (400.0, 260.0));
+    check_mode(&engine);
+    let id = engine.model.paint_order()[0];
+    let filter = engine.model.filter(id).unwrap();
+    assert_eq!(
+        filter.paint,
+        snow_draw_engine_document::MosaicPaint::effect(CanvasFilterType::SmartErase, 0.5)
+    );
+    assert_eq!(filter.opacity, style.opacity);
+    assert!(engine.undo().unwrap());
+    assert!(engine.model.paint_order().is_empty());
+    check_mode(&engine);
+    assert!(engine.redo().unwrap());
+    check_mode(&engine);
+    engine
+        .set_viewport_active_tool(viewport, ActiveTool::RectangleFilter)
+        .unwrap();
+    let after = engine.viewport_style_toolbar_state(viewport).unwrap();
+    assert_eq!(
+        after.source,
+        crate::StyleToolbarSource::DefaultRectangleFilter
+    );
+    assert_eq!(after.filter_style, before);
+}
+
+#[test]
 fn eraser_filters_rectangle_alt_and_shift_match_rectangle_filter_controls() {
     for modifiers in [
         Modifiers {
@@ -801,7 +864,11 @@ fn eraser_filters_rectangle_alt_and_shift_match_rectangle_filter_controls() {
         },
     ] {
         let mut geometry = Vec::new();
-        for tool in [ActiveTool::RectangleFilter, ActiveTool::RectangleEraser] {
+        for tool in [
+            ActiveTool::RectangleFilter,
+            ActiveTool::RectangleEraser,
+            ActiveTool::SmartEraser,
+        ] {
             let (mut engine, viewport) = fixture(tool);
             for (kind, x, y) in [
                 (PointerEventType::Down, 400.0, 300.0),
@@ -824,5 +891,6 @@ fn eraser_filters_rectangle_alt_and_shift_match_rectangle_filter_controls() {
             }
         }
         assert_eq!(geometry[0], geometry[1]);
+        assert_eq!(geometry[0], geometry[2]);
     }
 }

@@ -733,6 +733,7 @@ mod tests {
         for (tool, expected) in [
             (ActiveTool::Eraser, Some(filter)),
             (ActiveTool::AutoFilter, Some(filter)),
+            (ActiveTool::SmartEraser, Some(filter)),
             (ActiveTool::BrushEraser, None),
             (ActiveTool::RectangleEraser, None),
             (ActiveTool::Watermark, None),

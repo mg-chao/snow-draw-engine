@@ -132,7 +132,7 @@ impl Editor {
                 allow_shift_toggle: false,
                 default_cursor: CursorStyle::Crosshair,
             },
-            ActiveTool::RectangleFilter => ToolPolicy {
+            ActiveTool::RectangleFilter | ActiveTool::SmartEraser => ToolPolicy {
                 selection_scope: ToolSelectionScope::FilterOnly,
                 quick_selection_enabled: true,
                 clear_selection_on_activate: true,

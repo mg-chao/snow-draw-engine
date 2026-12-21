@@ -32,6 +32,7 @@ pub enum SnowActiveTool {
     Magnifier = 19,
     SpeechBubble = 20,
     Bracket = 21,
+    SmartEraser = 22,
 }
 
 #[repr(C)]

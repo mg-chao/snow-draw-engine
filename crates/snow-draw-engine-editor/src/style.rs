@@ -961,7 +961,10 @@ impl Editor {
         if self.state.active_tool == ActiveTool::Spotlight && self.state.selection.ids.is_empty() {
             return StyleToolbarSource::DefaultSpotlight;
         }
-        if self.state.active_tool == ActiveTool::RectangleEraser {
+        if matches!(
+            self.state.active_tool,
+            ActiveTool::RectangleEraser | ActiveTool::SmartEraser
+        ) {
             return StyleToolbarSource::DefaultRectangleEraser;
         }
         if self.state.active_tool == ActiveTool::BrushEraser {

@@ -99,7 +99,8 @@ typedef enum SnowActiveTool {
     SNOW_ACTIVE_TOOL_ANGLE = 18,
     SNOW_ACTIVE_TOOL_MAGNIFIER = 19,
     SNOW_ACTIVE_TOOL_SPEECH_BUBBLE = 20,
-    SNOW_ACTIVE_TOOL_BRACKET = 21
+    SNOW_ACTIVE_TOOL_BRACKET = 21,
+    SNOW_ACTIVE_TOOL_SMART_ERASER = 22
 } SnowActiveTool;
 
 typedef enum SnowStyleToolbarSource {

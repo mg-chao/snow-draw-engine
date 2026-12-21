@@ -1201,7 +1201,11 @@ mod brush_eraser_tests {
         unsafe {
             crate::abi::exports::snow_changed_viewports_destroy(changed);
         }
-        for tool in [SnowActiveTool::RectangleEraser, SnowActiveTool::BrushEraser] {
+        for tool in [
+            SnowActiveTool::RectangleEraser,
+            SnowActiveTool::BrushEraser,
+            SnowActiveTool::SmartEraser,
+        ] {
             assert_eq!(
                 snow_active_tool_from_rust(snow_active_tool_to_rust(tool)),
                 tool

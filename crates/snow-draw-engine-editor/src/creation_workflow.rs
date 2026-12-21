@@ -760,14 +760,19 @@ impl Editor {
     }
 
     fn rectangle_filter(&self, rect: RectangleData) -> FilterData {
-        let style = if self.active_tool() == ActiveTool::RectangleEraser {
-            FilterStyle {
+        let style = match self.active_tool() {
+            ActiveTool::RectangleEraser => FilterStyle {
                 filter_type: snow_draw_engine_document::CanvasFilterType::RestoreBackground,
                 strength: 1.0,
                 ..Default::default()
+            },
+            ActiveTool::SmartEraser => FilterStyle {
+                filter_type: snow_draw_engine_document::CanvasFilterType::SmartErase,
+                solid_fill: false,
+                ..self.state.default_filter
             }
-        } else {
-            self.state.default_filter
+            .normalized(),
+            _ => self.state.default_filter,
         };
         FilterData {
             center: rect.center,
@@ -806,7 +811,7 @@ impl Editor {
         );
         let preview = if matches!(
             self.active_tool(),
-            ActiveTool::RectangleFilter | ActiveTool::RectangleEraser
+            ActiveTool::RectangleFilter | ActiveTool::RectangleEraser | ActiveTool::SmartEraser
         ) {
             preview.map(|rect| ElementCreationPreview::Filter(self.rectangle_filter(rect)))
         } else if self.active_tool() == ActiveTool::SpeechBubble {
@@ -898,7 +903,7 @@ impl Editor {
             }
             if matches!(
                 self.active_tool(),
-                ActiveTool::RectangleFilter | ActiveTool::RectangleEraser
+                ActiveTool::RectangleFilter | ActiveTool::RectangleEraser | ActiveTool::SmartEraser
             ) {
                 let filter = self.rectangle_filter(rect);
                 validate_filter(&filter)?;

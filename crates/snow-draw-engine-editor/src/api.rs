@@ -37,6 +37,7 @@ pub enum ActiveTool {
     Magnifier,
     SpeechBubble,
     Bracket,
+    SmartEraser,
 }
 
 impl ActiveTool {
@@ -57,6 +58,7 @@ impl ActiveTool {
             | Self::PenFilter
             | Self::AutoFilter
             | Self::RectangleEraser
+            | Self::SmartEraser
             | Self::BrushEraser => true,
             Self::Select
             | Self::Shape
