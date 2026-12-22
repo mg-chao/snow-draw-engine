@@ -125,7 +125,18 @@ impl ImageStripEdit {
 
     fn remap_filter(self, filter: &FilterData) -> Result<FilterData, ErrorCode> {
         let mut next = *filter;
-        let bounds = crate::filter_bounds(filter);
+        // Quarter turns leave a rectangular mask axis aligned. Work in canvas
+        // coordinates but resize its local dimension, preserving binding axes.
+        let turns = filter.rotation / std::f64::consts::FRAC_PI_2;
+        let aligned = turns.fract() == 0.0;
+        let transposed = aligned && turns.rem_euclid(2.0) == 1.0;
+        let bounds = if transposed {
+            DrawRect::from_center(filter.center, filter.height, filter.width)
+        } else if aligned {
+            DrawRect::from_center(filter.center, filter.width, filter.height)
+        } else {
+            crate::filter_bounds(filter)
+        };
         if !self.intersects_strip(bounds) {
             if self.axis.coordinate(filter.center) > self.dividing_line {
                 let delta = self.axis.offset(self.offset);
@@ -134,8 +145,8 @@ impl ImageStripEdit {
             }
             return Ok(next);
         }
-        // A rotated mask straddling the seam cannot be represented by one rotated rectangle.
-        if filter.rotation != 0.0 {
+        // An oblique mask straddling the seam cannot be represented by one rotated rectangle.
+        if !aligned {
             return Err(ErrorCode::Unsupported);
         }
         let (low, high) = self.axis.interval(bounds);
@@ -148,15 +159,15 @@ impl ImageStripEdit {
         } else {
             (low.min(seam), (high + self.offset).max(seam))
         };
+        let center = start + (end - start) / 2.0;
         match self.axis {
-            ImageStripAxis::Rows => {
-                next.center.y = start + (end - start) / 2.0;
-                next.height = end - start;
-            }
-            ImageStripAxis::Columns => {
-                next.center.x = start + (end - start) / 2.0;
-                next.width = end - start;
-            }
+            ImageStripAxis::Rows => next.center.y = center,
+            ImageStripAxis::Columns => next.center.x = center,
+        }
+        if (self.axis == ImageStripAxis::Columns) != transposed {
+            next.width = end - start;
+        } else {
+            next.height = end - start;
         }
         Ok(next)
     }
@@ -378,6 +389,41 @@ impl Document {
 mod tests {
     use super::*;
     use crate::{CanvasFilterType, ElementMeta, PenFilterData};
+
+    #[test]
+    fn host_strip_resizes_quarter_turn_masks_in_their_local_axes() {
+        for turns in -3..=4 {
+            let mask = FilterData {
+                center: Point::new(50.0, 50.0),
+                width: 12.0,
+                height: 24.0,
+                rotation: f64::from(turns) * std::f64::consts::FRAC_PI_2,
+                ..Default::default()
+            };
+            for axis in [ImageStripAxis::Rows, ImageStripAxis::Columns] {
+                for offset in [-4.0, 4.0] {
+                    let edit = ImageStripEdit {
+                        axis,
+                        offset,
+                        dividing_line: 50.0,
+                        image_bounds_after: DrawRect::new(0.0, 0.0, 100.0, 100.0),
+                    };
+                    let next = edit.remap_filter(&mask).unwrap();
+                    let resize_width = (axis == ImageStripAxis::Columns) != (turns % 2 != 0);
+                    assert_eq!(
+                        next.width,
+                        mask.width + if resize_width { offset } else { 0.0 }
+                    );
+                    assert_eq!(
+                        next.height,
+                        mask.height + if resize_width { 0.0 } else { offset }
+                    );
+                    assert_eq!(next.rotation, mask.rotation);
+                    assert_eq!(axis.coordinate(next.center), 50.0 + offset / 2.0);
+                }
+            }
+        }
+    }
 
     #[test]
     fn host_strip_clips_rectangular_masks_to_the_surviving_source() {

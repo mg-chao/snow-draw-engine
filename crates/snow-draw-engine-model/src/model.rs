@@ -1,4 +1,5 @@
 use std::ops::Deref;
+use std::sync::Arc;
 
 use crate::query::QueryStore;
 use snow_draw_engine_core::{ErrorCode, Point, SnapQuery, SnapResult, ViewportQuery};
@@ -9,7 +10,7 @@ use snow_draw_engine_document::{
 
 #[derive(Debug)]
 pub struct DocumentModel {
-    document: Document,
+    document: Arc<Document>,
     queries: QueryStore,
     auto_filter_generation: u64,
 }
@@ -21,25 +22,13 @@ fn next_region_generation() -> u64 {
 
 impl Clone for DocumentModel {
     fn clone(&self) -> Self {
-        let document = self.document.clone();
-        let queries = QueryStore::new(&document);
-        Self {
-            document,
-            queries,
-            auto_filter_generation: next_region_generation(),
-        }
+        Self::indexed(self.document.clone())
     }
 }
 
 impl Default for DocumentModel {
     fn default() -> Self {
-        let document = Document::new();
-        let queries = QueryStore::new(&document);
-        Self {
-            document,
-            queries,
-            auto_filter_generation: next_region_generation(),
-        }
+        Self::indexed(Arc::new(Document::new()))
     }
 }
 
@@ -53,12 +42,27 @@ impl DocumentModel {
         document.normalize_angle_invariants()?;
         document.validate_session()?;
         document.normalize_distance_label_invariants()?;
+        Ok(Self::indexed(Arc::new(document)))
+    }
+
+    pub fn oriented_snapshot(
+        baseline: &Document,
+        axes: snow_draw_engine_document::CanvasAxes,
+        bounds: snow_draw_engine_core::DrawRect,
+        revision: DocumentRevision,
+        next: ElementId,
+    ) -> Result<Self, ErrorCode> {
+        let document = baseline.oriented_snapshot(axes, bounds, revision, next)?;
+        Ok(Self::indexed(Arc::new(document)))
+    }
+
+    fn indexed(document: Arc<Document>) -> Self {
         let queries = QueryStore::new(&document);
-        Ok(Self {
+        Self {
             document,
             queries,
             auto_filter_generation: next_region_generation(),
-        })
+        }
     }
 
     pub fn auto_filter_generation(&self) -> u64 {
@@ -105,6 +109,16 @@ impl DocumentModel {
         &self.document
     }
 
+    /// Requests and consecutive orientation steps share the original geometry.
+    /// Only a concurrent edit needs to detach it before mutation.
+    pub fn document_snapshot(&self) -> Arc<Document> {
+        Arc::clone(&self.document)
+    }
+
+    pub fn indexed_bounds(&self, id: ElementId) -> Option<snow_draw_engine_core::DrawRect> {
+        self.queries.indexed_bounds(id)
+    }
+
     pub fn document_revision(&self) -> DocumentRevision {
         self.document.document_revision()
     }
@@ -117,7 +131,7 @@ impl DocumentModel {
     }
 
     pub fn allocate_element_id(&mut self) -> ElementId {
-        self.document.allocate_element_id()
+        Arc::make_mut(&mut self.document).allocate_element_id()
     }
 
     pub fn peek_next_element_id(&self) -> ElementId {
@@ -135,7 +149,7 @@ impl DocumentModel {
         &mut self,
         transaction: &Transaction,
     ) -> Result<ApplyResult, ErrorCode> {
-        let apply_result = self.document.apply(transaction)?;
+        let apply_result = Arc::make_mut(&mut self.document).apply(transaction)?;
         if transaction.operations().iter().any(|op| {
             matches!(
                 op,
@@ -152,7 +166,7 @@ impl DocumentModel {
         &mut self,
         transaction: &snow_draw_engine_document::ImageStripTransaction,
     ) -> Result<snow_draw_engine_document::AppliedImageStrip, ErrorCode> {
-        let result = self.document.apply_host_strip_transaction(transaction)?;
+        let result = Arc::make_mut(&mut self.document).apply_host_strip_transaction(transaction)?;
         if transaction.changes_regions() {
             self.auto_filter_generation = next_region_generation();
         }
@@ -330,6 +344,16 @@ mod tests {
                 height: 300,
             },
         }
+    }
+
+    #[test]
+    fn document_snapshots_detach_only_on_mutation() {
+        let mut model = DocumentModel::new();
+        let baseline = model.document_snapshot();
+        assert!(Arc::ptr_eq(&baseline, &model.document_snapshot()));
+        let id = model.allocate_element_id();
+        assert_eq!(baseline.peek_next_element_id(), id);
+        assert_ne!(model.peek_next_element_id(), id);
     }
 
     #[test]

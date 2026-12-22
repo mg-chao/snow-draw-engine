@@ -1888,6 +1888,35 @@ impl Document {
         self.revision.0 = self.revision.0.wrapping_add(1);
     }
 
+    /// Project one immutable history baseline. Preserve the live allocation
+    /// high-water mark after undoing later insertions, and never reuse a revision.
+    pub fn oriented_snapshot(
+        &self,
+        axes: crate::CanvasAxes,
+        bounds: DrawRect,
+        revision: DocumentRevision,
+        next: ElementId,
+    ) -> Result<Self, ErrorCode> {
+        let transform = axes.anchored(bounds)?;
+        let mut snapshot = self.clone();
+        snapshot.revision = revision;
+        if next.index as usize > snapshot.slots.len() {
+            snapshot.next_index = next.index;
+            snapshot.slots.resize(next.index as usize, None);
+        }
+        if axes.is_identity() {
+            // Even an identity calculation can round-trip fractional coordinates
+            // differently or normalize a saved angle.
+            snapshot.revision.0 = revision.0.wrapping_add(1);
+        } else {
+            snapshot.reorient(transform);
+            snapshot.normalize_angle_invariants()?;
+            snapshot.normalize_generated_annotation_label_invariants()?;
+            snapshot.validate_session()?;
+        }
+        Ok(snapshot)
+    }
+
     pub fn watermark_config(&self) -> &WatermarkConfig {
         &self.watermark
     }

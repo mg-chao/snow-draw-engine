@@ -38,7 +38,25 @@ impl CanvasAxes {
         text.mirrored = self.mirrored;
     }
 
-    fn then(self, next: Self) -> Self {
+    /// Anchor the displayed image at its original top left, including nonzero origins.
+    pub fn anchored(self, bounds: DrawRect) -> Result<CanvasOrientation, ErrorCode> {
+        if !bounds.width().is_finite()
+            || !bounds.height().is_finite()
+            || bounds.width() <= 0.0
+            || bounds.height() <= 0.0
+        {
+            return Err(ErrorCode::InvalidArgument);
+        }
+        let linear = CanvasOrientation::new(self.turns, self.mirrored, Point::default())?;
+        let mapped = linear.bounds(bounds);
+        CanvasOrientation::new(
+            self.turns,
+            self.mirrored,
+            Point::new(bounds.min_x - mapped.min_x, bounds.min_y - mapped.min_y),
+        )
+    }
+
+    pub fn then(self, next: Self) -> Self {
         let turns = if next.mirrored {
             (4 - self.turns) % 4
         } else {

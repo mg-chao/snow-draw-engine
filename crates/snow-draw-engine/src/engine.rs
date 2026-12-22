@@ -51,6 +51,8 @@ mod magnifier_lifecycle_tests;
 #[cfg(test)]
 mod magnifier_tests;
 mod mutations;
+mod orientation;
+pub use orientation::{HostOrientationRequest, PreparedHostOrientation};
 #[cfg(test)]
 mod pen_highlight_angle_tests;
 #[cfg(all(test, feature = "retained"))]

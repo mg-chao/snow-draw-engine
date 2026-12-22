@@ -1661,6 +1661,27 @@ typedef struct SnowImageStripEdit {
 SnowError snow_runtime_commit_host_strip_edit(SnowRuntime runtime, uint64_t state,
                                               const SnowImageStripEdit* edit,
                                               SnowChangedViewportList* out_changed_viewports);
+/* Detached projection of the active document. The request may outlive the runtime.
+ * Prepare on any thread, then apply once on the owner. Destroy both handles on
+ * success, cancellation or failure. An apply consumes the prepared contents. */
+typedef struct SnowOrientationRequestImpl* SnowOrientationRequest;
+typedef struct SnowPreparedOrientationImpl* SnowPreparedOrientation;
+/* Use the current canvas bounds. Mirror X first, then turn clockwise by
+ * 0..3 quarter turns, keeping the top left fixed. Supply a new host token. */
+SnowError snow_runtime_request_host_orientation(SnowRuntime runtime, uint64_t state, uint8_t turns,
+                                                uint8_t mirror, double left, double top,
+                                                double right, double bottom,
+                                                SnowOrientationRequest* out_request);
+/* direction is -1 (undo) or +1 (redo). Use the destination token from host history. */
+SnowError snow_runtime_request_orientation_history(SnowRuntime runtime, int32_t direction,
+                                                   uint64_t destination,
+                                                   SnowOrientationRequest* out_request);
+SnowError snow_orientation_prepare(SnowOrientationRequest request,
+                                   SnowPreparedOrientation* out_edit);
+SnowError snow_runtime_apply_host_orientation(SnowRuntime runtime, SnowPreparedOrientation edit,
+                                              SnowChangedViewportList* out_changed_viewports);
+void snow_orientation_request_destroy(SnowOrientationRequest request);
+void snow_prepared_orientation_destroy(SnowPreparedOrientation edit);
 /* direction is -1 (undo) or +1 (redo); destination is the prepared raster's token. */
 SnowError snow_runtime_travel_host_strip_history(SnowRuntime runtime, int32_t direction,
                                                  uint64_t destination,

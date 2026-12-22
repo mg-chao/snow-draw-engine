@@ -269,13 +269,18 @@ pub fn free_draw_bounds(data: &FreeDrawData) -> DrawRect {
             snow_draw_engine_core::pressure_radius(data.stroke_width, 1.0),
         );
     }
-    let geometry = data.path_geometry(0);
+    let bounds = snow_draw_engine_core::catmull_rom_bounds(
+        &data.global_vertices(),
+        &data.segment_modes,
+        data.closed,
+    )
+    .unwrap_or_default();
     let outset = data.stroke_width * 0.5;
     DrawRect::new(
-        geometry.canvas_bounds[0] - outset,
-        geometry.canvas_bounds[1] - outset,
-        geometry.canvas_bounds[2] + outset,
-        geometry.canvas_bounds[3] + outset,
+        bounds.min_x - outset,
+        bounds.min_y - outset,
+        bounds.max_x + outset,
+        bounds.max_y + outset,
     )
 }
 
@@ -424,6 +429,26 @@ mod tests {
             },
         )
         .unwrap()
+    }
+
+    #[test]
+    fn stroke_bounds_match_render_geometry_without_building_chunks() {
+        let mut data = sample();
+        data.rotation = 0.321;
+        data.x = -41.29;
+        for closed in [false, true] {
+            data.closed = closed;
+            data.normalize_modes();
+            for mode in [PathSegmentMode::Curve, PathSegmentMode::Straight] {
+                data.segment_modes[0] = mode;
+                let [left, top, right, bottom] = data.path_geometry(1).canvas_bounds;
+                let r = data.stroke_width / 2.0;
+                assert_eq!(
+                    free_draw_bounds(&data),
+                    DrawRect::new(left - r, top - r, right + r, bottom + r)
+                );
+            }
+        }
     }
 
     #[test]

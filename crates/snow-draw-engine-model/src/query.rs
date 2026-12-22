@@ -54,6 +54,11 @@ impl QueryStore {
         &self.relation_index
     }
 
+    pub(crate) fn indexed_bounds(&self, id: ElementId) -> Option<snow_draw_engine_core::DrawRect> {
+        self.paint_rank(id)?;
+        self.spatial_index.bounds(id)
+    }
+
     pub fn paint_rank(&self, id: ElementId) -> Option<u32> {
         self.paint_ranks
             .get(id.index as usize)

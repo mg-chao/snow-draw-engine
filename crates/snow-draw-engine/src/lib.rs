@@ -6,8 +6,9 @@ mod persistence_tests;
 mod session;
 
 pub use engine::{
-    CreationStyleQuery, Engine, EngineConfig as RuntimeConfig, InputUpdate, MutationResult,
-    StyleDefaults, TextElementInfo, ViewportConfig, ViewportId,
+    CreationStyleQuery, Engine, EngineConfig as RuntimeConfig, HostOrientationRequest, InputUpdate,
+    MutationResult, PreparedHostOrientation, StyleDefaults, TextElementInfo, ViewportConfig,
+    ViewportId,
 };
 pub use snow_draw_engine_core::arrow::{
     ArrowPathCommand, ArrowType, Arrowhead, StrokeRenderingStyle, StrokeStyle,
@@ -15,10 +16,10 @@ pub use snow_draw_engine_core::arrow::{
 pub use snow_draw_engine_core::*;
 pub use snow_draw_engine_display::*;
 pub use snow_draw_engine_document::{
-    AngleAnnotation, AngleType, AngleUnit, CanvasFilterType, CanvasOrientation, DistanceAnnotation,
-    DistanceUnit, ElementId, FillStyle, HighlightShape, InkBox, MosaicPaint, SerialNumberType,
-    SpotlightConfig, SymbolType, TextData, TextHorizontalAlign, TextLayoutSize, TextVerticalAlign,
-    WatermarkConfig, WatermarkTemplateApplicationTime, normalize_font_family,
+    AngleAnnotation, AngleType, AngleUnit, CanvasAxes, CanvasFilterType, CanvasOrientation,
+    DistanceAnnotation, DistanceUnit, ElementId, FillStyle, HighlightShape, InkBox, MosaicPaint,
+    SerialNumberType, SpotlightConfig, SymbolType, TextData, TextHorizontalAlign, TextLayoutSize,
+    TextVerticalAlign, WatermarkConfig, WatermarkTemplateApplicationTime, normalize_font_family,
 };
 pub use snow_draw_engine_editor::{
     ANGLE_STYLE_MIXED_DECIMAL_PLACES, ANGLE_STYLE_MIXED_STROKE, ANGLE_STYLE_MIXED_STROKE_WIDTH,

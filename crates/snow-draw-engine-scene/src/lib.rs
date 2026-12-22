@@ -25,7 +25,7 @@ use dirty_regions::{finalize_dirty_regions, finalize_sparse_dirty_regions};
 use item_bounds::*;
 use item_conversions::*;
 use overlay_composition::*;
-pub use scene_cache::DocumentSceneCache;
+pub use scene_cache::{DocumentSceneCache, SceneContent};
 use scene_composition::*;
 use selection_visuals::*;
 use snow_draw_engine_core::{

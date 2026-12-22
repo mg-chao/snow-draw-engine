@@ -121,7 +121,7 @@ fn ordinary_angle_drafts_skip_document_order_and_spotlight_inputs() {
     model.apply_transaction(tx).unwrap();
     let mut cache = DocumentSceneCache::new();
     cache.sync(&model, None);
-    assert_eq!(cache.order_plan.nodes.len(), 8192);
+    assert_eq!(cache.order_plan().nodes.len(), 8192);
     let builds = cache.order_plan_build_count();
     let mut composer = ViewportComposer::new();
     for step in 0..16 {

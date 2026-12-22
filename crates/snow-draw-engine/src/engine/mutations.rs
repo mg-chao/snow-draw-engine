@@ -1,4 +1,5 @@
 use super::*;
+use crate::history::HostImageEdit;
 use snow_draw_engine_document::ImageStripEdit;
 
 impl Engine {
@@ -42,11 +43,14 @@ impl Engine {
         if state == 0 || state == self.history.host_state() {
             return Err(ErrorCode::InvalidArgument);
         }
-        let transaction = self.model.document().host_strip_transaction(edit)?;
+        let transaction = self.model.host_strip_transaction(edit)?;
         let snapshot = self.capture_session_snapshot();
         let applied = self.model.apply_host_strip_transaction(&transaction)?;
-        self.history
-            .push_host_strip(state, snapshot.clone(), applied.inverse);
+        self.history.push_host_image_edit(
+            state,
+            snapshot.clone(),
+            HostImageEdit::Strip(applied.inverse),
+        );
         self.speech_bubble_layout_origin = None;
         Ok(self.finish_document_change(&snapshot, &applied.changes))
     }

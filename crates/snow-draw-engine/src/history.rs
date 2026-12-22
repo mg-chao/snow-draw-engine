@@ -1,12 +1,13 @@
 use serde::{Deserialize, Serialize};
-use snow_draw_engine_core::ErrorCode;
+use snow_draw_engine_core::{DrawRect, ErrorCode};
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use snow_draw_engine_document::{
-    DocumentDelta, ElementData, ElementId, FilterData, ImageStripTransaction, Operation,
-    SerialNumberData, SpotlightConfig, TextData, Transaction, WatermarkConfig,
+    CanvasAxes, Document, DocumentDelta, ElementData, ElementId, FilterData, ImageStripTransaction,
+    Operation, SerialNumberData, SpotlightConfig, TextData, Transaction, WatermarkConfig,
 };
 use snow_draw_engine_editor::DocumentSyncSnapshot;
 use snow_draw_engine_model::{ApplyResult, DocumentModel};
@@ -29,7 +30,23 @@ pub struct HistoryEntry {
 struct HostHistoryTransition {
     before: u64,
     after: u64,
-    strip: Option<ImageStripTransaction>,
+    image_edit: Option<HostImageEdit>,
+}
+
+/// Consecutive turns and flips project the same baseline. A strip or drawing
+/// edit ends the run. Undo needs no inverse arithmetic on floating-point data.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct OrientationStep {
+    pub baseline: Arc<Document>,
+    pub bounds: DrawRect,
+    pub before: CanvasAxes,
+    pub after: CanvasAxes,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum HostImageEdit {
+    Strip(ImageStripTransaction),
+    Orientation(OrientationStep),
 }
 
 impl HostHistoryTransition {
@@ -81,7 +98,7 @@ fn serialize_annotation_entries<S: serde::Serializer>(
             entry
                 .host_transition
                 .as_ref()
-                .is_some_and(|transition| transition.strip.is_some())
+                .is_some_and(|transition| transition.image_edit.is_some())
         })
         .map_or(0, |boundary| boundary + 1);
     for entry in entries[first..]
@@ -127,6 +144,24 @@ impl HistoryStore {
         states
     }
 
+    pub(crate) fn orientation(&self, redo: bool) -> Option<&OrientationStep> {
+        let stack = if redo {
+            &self.redo_stack
+        } else {
+            &self.undo_stack
+        };
+        match stack
+            .last()?
+            .host_transition
+            .as_ref()?
+            .image_edit
+            .as_ref()?
+        {
+            HostImageEdit::Orientation(step) => Some(step),
+            HostImageEdit::Strip(_) => None,
+        }
+    }
+
     pub(crate) fn next_host_state(&self, redo: bool) -> u64 {
         let entry = if redo {
             self.redo_stack.last()
@@ -142,20 +177,20 @@ impl HistoryStore {
         self.push_host_entry(state, snapshot, None);
     }
 
-    pub(crate) fn push_host_strip(
+    pub(crate) fn push_host_image_edit(
         &mut self,
         state: u64,
         snapshot: DocumentSyncSnapshot,
-        inverse: ImageStripTransaction,
+        edit: HostImageEdit,
     ) {
-        self.push_host_entry(state, snapshot, Some(inverse));
+        self.push_host_entry(state, snapshot, Some(edit));
     }
 
     fn push_host_entry(
         &mut self,
         state: u64,
         snapshot: DocumentSyncSnapshot,
-        strip: Option<ImageStripTransaction>,
+        image_edit: Option<HostImageEdit>,
     ) {
         self.break_coalescing();
         self.undo_stack.push(HistoryEntry {
@@ -167,7 +202,7 @@ impl HistoryStore {
             host_transition: Some(HostHistoryTransition {
                 before: self.host_state,
                 after: state,
-                strip,
+                image_edit,
             }),
         });
         self.host_state = state;
@@ -218,11 +253,11 @@ impl HistoryStore {
         orientation: snow_draw_engine_document::CanvasOrientation,
     ) -> Result<(), ErrorCode> {
         for entry in self.undo_stack.iter_mut().chain(&mut self.redo_stack) {
-            // Strip history refers to raster states owned by a different host.
+            // Image history refers to raster states owned by a different host.
             if entry
                 .host_transition
                 .as_ref()
-                .is_some_and(|host| host.strip.is_some())
+                .is_some_and(|host| host.image_edit.is_some())
             {
                 return Err(ErrorCode::Unsupported);
             }
@@ -593,7 +628,7 @@ impl HistoryStore {
         let required_state = stack
             .last()
             .and_then(|entry| entry.host_transition.as_ref())
-            .filter(|transition| transition.strip.is_some())
+            .filter(|transition| transition.image_edit.is_some())
             .map(|transition| transition.destination(redo));
         if required_state != prepared_host_state {
             return Err(ErrorCode::InvalidState);
@@ -602,27 +637,49 @@ impl HistoryStore {
             return Ok(None);
         }
 
-        self.break_coalescing();
-        let (from, to) = if redo {
-            (&mut self.redo_stack, &mut self.undo_stack)
+        let stack = if redo {
+            &mut self.redo_stack
         } else {
-            (&mut self.undo_stack, &mut self.redo_stack)
+            &mut self.undo_stack
         };
         // Keep the entry on its stack until the complete operation succeeds.
-        let entry = from.last_mut().expect("checked history entry");
+        let entry = stack.last_mut().expect("checked history entry");
         let (changes, serial_population_changed) = if let Some(host) = &mut entry.host_transition {
-            if let Some(strip) = &mut host.strip {
-                let applied = model.apply_host_strip_transaction(strip)?;
-                *strip = applied.inverse;
-                (applied.changes, false)
-            } else {
-                (DocumentDelta::default(), false)
+            match &mut host.image_edit {
+                Some(HostImageEdit::Strip(edit)) => {
+                    let applied = model.apply_host_strip_transaction(edit)?;
+                    *edit = applied.inverse;
+                    (applied.changes, false)
+                }
+                Some(HostImageEdit::Orientation(_)) => return Err(ErrorCode::InvalidState),
+                None => (DocumentDelta::default(), false),
             }
         } else {
             let applied =
                 model.apply_history_transaction(if redo { &entry.redo } else { &entry.undo })?;
             let serials_changed = serial_number_population_changed(model, &applied);
             (applied.changes, serials_changed)
+        };
+        let (restore_selection, snapshot) = self.finish_travel(redo);
+        Ok(Some(HistoryApplyResult {
+            restore_selection,
+            changes,
+            serial_population_changed,
+            snapshot,
+        }))
+    }
+
+    pub(crate) fn finish_orientation(&mut self, redo: bool) -> DocumentSyncSnapshot {
+        debug_assert!(self.orientation(redo).is_some());
+        self.finish_travel(redo).1
+    }
+
+    fn finish_travel(&mut self, redo: bool) -> (bool, DocumentSyncSnapshot) {
+        self.break_coalescing();
+        let (from, to) = if redo {
+            (&mut self.redo_stack, &mut self.undo_stack)
+        } else {
+            (&mut self.undo_stack, &mut self.redo_stack)
         };
         let entry = from.pop().expect("applied history entry");
         let restore_selection = entry.label == "duplicate selection";
@@ -637,12 +694,7 @@ impl HistoryStore {
         }
         to.push(entry);
         self.mutation_generation = NEXT_HISTORY_GENERATION.fetch_add(1, Ordering::Relaxed);
-        Ok(Some(HistoryApplyResult {
-            restore_selection,
-            changes,
-            serial_population_changed,
-            snapshot,
-        }))
+        (restore_selection, snapshot)
     }
 }
 
