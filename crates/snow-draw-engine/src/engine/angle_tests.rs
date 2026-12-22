@@ -11,6 +11,21 @@ use snow_draw_engine_interaction::{
     PointerEvent, PointerEventType, WheelDeltaKind, WheelEvent,
 };
 
+fn measure_labels(engine: &mut Engine, width: f64) -> usize {
+    let mut count = 0;
+    engine
+        .measure_pending_arrow_text(|_| {
+            count += 1;
+            Ok(crate::ArrowTextMetrics {
+                size: TextLayoutSize::new(width, 24.0),
+                natural_width: width,
+                distance_value_width: 0.0,
+            })
+        })
+        .unwrap();
+    count
+}
+
 fn setup() -> (Engine, ViewportId) {
     let mut engine = Engine::default();
     let viewport = engine.create_viewport(ViewportConfig::default()).unwrap();
@@ -647,16 +662,7 @@ fn angle_warm_metrics_immediate_reverse_restores_owned_labels_and_creation_histo
         .collect();
     let measured = TextLayoutSize::new(64.0, 24.0);
     assert_ne!(originals[0].1.layout, measured);
-    let metrics: Vec<_> = engine
-        .arrow_text_layout_requests(viewport)
-        .unwrap()
-        .iter()
-        .map(|request| (request.text_id, request.key, measured, 64.0))
-        .collect();
-    assert_eq!(metrics.len(), ids.len());
-    engine
-        .apply_arrow_text_measurements(viewport, &metrics)
-        .unwrap();
+    assert_eq!(measure_labels(&mut engine, 64.0), ids.len());
     assert_eq!(label(&engine, ids[0]), &originals[0].1);
     engine
         .set_viewport_active_tool(viewport, ActiveTool::Select)
@@ -733,6 +739,34 @@ fn angle_wheel_selection_change_breaks_history_burst() {
 }
 
 #[test]
+fn replacing_history_discards_measurements_even_when_revision_and_ids_match() {
+    let (mut engine, view) = setup();
+    let id = create(&mut engine, view);
+    let old = engine.arrow_text_layout_requests(view).unwrap().remove(0);
+    assert_eq!(measure_labels(&mut engine, 64.0), 1);
+    assert!(engine.arrow_text_layout_requests(view).unwrap().is_empty());
+
+    let (mut source, source_view) = setup();
+    click(&mut source, source_view, Point::new(100.0, 0.0));
+    click(&mut source, source_view, Point::new(0.0, 0.0));
+    click(&mut source, source_view, Point::new(100.0, -100.0));
+    assert_eq!(
+        source.model.document_revision(),
+        engine.model.document_revision()
+    );
+    assert_ne!(label(&source, id).text, old.text.text);
+    let history = source.serialize_document_history().unwrap();
+    engine
+        .replace_history_with_text_layouts(&history, None)
+        .unwrap();
+    let pending = engine.arrow_text_layout_requests(view).unwrap();
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].text_id, old.text_id);
+    assert_eq!(pending[0].text.text, label(&source, id).text);
+    assert_ne!(pending[0].key, old.key);
+}
+
+#[test]
 fn angle_measured_label_clearance_survives_scene_composition_commit_and_geometry_changes() {
     let (mut engine, viewport) = setup();
     let second = engine.create_viewport(ViewportConfig::default()).unwrap();
@@ -741,10 +775,6 @@ fn angle_measured_label_clearance_survives_scene_composition_commit_and_geometry
     click(&mut engine, viewport, Point::new(0.0, 0.0));
     let end = Point::new(0.0, -100.0);
     pointer(&mut engine, viewport, PointerEventType::Move, end);
-    let request = engine
-        .arrow_text_layout_requests(viewport)
-        .unwrap()
-        .remove(0);
     let size = TextLayoutSize::new(180.0, 24.0);
     let expected_offset = 40.5 + 180_f64.hypot(24.0) / 2.0 + 7.0;
     let cursors: Vec<_> = [viewport, second]
@@ -757,9 +787,7 @@ fn angle_measured_label_clearance_survives_scene_composition_commit_and_geometry
         })
         .collect();
     engine.begin_presentation_update().unwrap();
-    engine
-        .apply_arrow_text_measurements(viewport, &[(request.text_id, request.key, size, 180.0)])
-        .unwrap();
+    assert_eq!(measure_labels(&mut engine, 180.0), 1);
     assert_eq!(
         engine.end_presentation_update().unwrap().changed_viewports,
         vec![viewport, second]
@@ -803,21 +831,7 @@ fn angle_measured_label_clearance_survives_scene_composition_commit_and_geometry
     engine
         .select_element_with_viewport_changes(viewport, owner)
         .unwrap();
-    let committed_request = engine
-        .arrow_text_layout_requests(viewport)
-        .unwrap()
-        .remove(0);
-    engine
-        .apply_arrow_text_measurements(
-            viewport,
-            &[(
-                committed_request.text_id,
-                committed_request.key,
-                size,
-                180.0,
-            )],
-        )
-        .unwrap();
+    assert_eq!(measure_labels(&mut engine, 180.0), 1);
     engine
         .adjust_viewport_angle_value(viewport, 0.1_f64.to_radians())
         .unwrap();
@@ -1103,17 +1117,7 @@ fn angle_warm_metrics_reuse_is_local_and_preserves_wheel_burst_history_isolation
         })
         .collect();
     let ids = apply(&mut engine, json!(operations)).unwrap();
-    let size = TextLayoutSize::new(64.0, 24.0);
-    let metrics: Vec<_> = engine
-        .arrow_text_layout_requests(viewport)
-        .unwrap()
-        .iter()
-        .map(|request| (request.text_id, request.key, size, 64.0))
-        .collect();
-    assert_eq!(metrics.len(), 128);
-    engine
-        .apply_arrow_text_measurements(viewport, &metrics)
-        .unwrap();
+    assert_eq!(measure_labels(&mut engine, 64.0), 128);
     assert!(
         engine
             .arrow_text_layout_requests(viewport)
@@ -1198,23 +1202,7 @@ fn angle_smart_erase_sync_does_not_visit_owned_labels_or_unrelated_document_ids(
             .collect();
         apply(&mut engine, json!(operations)).unwrap();
     }
-    let metrics: Vec<_> = engine
-        .arrow_text_layout_requests(viewport)
-        .unwrap()
-        .iter()
-        .map(|request| {
-            (
-                request.text_id,
-                request.key,
-                TextLayoutSize::new(64.0, 24.0),
-                64.0,
-            )
-        })
-        .collect();
-    assert_eq!(metrics.len(), 1024);
-    engine
-        .apply_arrow_text_measurements(viewport, &metrics)
-        .unwrap();
+    assert_eq!(measure_labels(&mut engine, 64.0), 1024);
     click(&mut engine, viewport, Point::new(100.0, 0.0));
     click(&mut engine, viewport, Point::new(0.0, 0.0));
     let builds = engine.editor.arrow_text_request_build_count();
@@ -1252,22 +1240,13 @@ fn angle_label_memo_reuses_committed_owners_and_releases_deleted_document_ids() 
         })
         .collect();
     let ids = apply(&mut engine, json!(operations)).unwrap();
-    let requests = engine.arrow_text_layout_requests(viewport).unwrap();
-    let metrics: Vec<_> = requests
-        .iter()
-        .map(|request| {
-            (
-                request.text_id,
-                request.key,
-                TextLayoutSize::new(64.0, 24.0),
-                64.0,
-            )
-        })
-        .collect();
-    engine
-        .apply_arrow_text_measurements(viewport, &metrics)
-        .unwrap();
     let builds = engine.editor.arrow_text_request_build_count();
+    assert_eq!(measure_labels(&mut engine, 64.0), 64);
+    assert_eq!(
+        engine.editor.arrow_text_request_build_count(),
+        builds,
+        "publishing measured bounds must reuse the pending requests"
+    );
     assert_eq!(engine.editor.arrow_text_cached_owner_count(), 64);
     assert!(engine.editor.arrow_text_preview_candidate_count() <= 2);
     for _ in 0..3 {
@@ -1385,23 +1364,7 @@ fn angle_ten_thousand_warm_visible_labels_publish_only_active_geometry_and_items
     engine.model.apply_transaction(transaction).unwrap();
     engine.scene_cache.sync(&engine.model, None);
     engine.refresh_all_viewports().unwrap();
-    let metrics: Vec<_> = engine
-        .arrow_text_layout_requests(viewport)
-        .unwrap()
-        .iter()
-        .map(|request| {
-            (
-                request.text_id,
-                request.key,
-                TextLayoutSize::new(64.0, 24.0),
-                64.0,
-            )
-        })
-        .collect();
-    assert_eq!(metrics.len(), 10000);
-    engine
-        .apply_arrow_text_measurements(viewport, &metrics)
-        .unwrap();
+    assert_eq!(measure_labels(&mut engine, 64.0), 10000);
     assert_eq!(engine.editor.arrow_text_preview_candidate_count(), 10000);
     let owner = ElementId {
         index: 0,
@@ -1517,21 +1480,7 @@ fn angle_measured_label_memo_culls_per_viewport_and_replaces_visible_estimates()
             },
         )
         .unwrap();
-    let request = engine
-        .arrow_text_layout_requests(viewport)
-        .unwrap()
-        .remove(0);
-    engine
-        .apply_arrow_text_measurements(
-            viewport,
-            &[(
-                request.text_id,
-                request.key,
-                TextLayoutSize::new(500.0, 24.0),
-                500.0,
-            )],
-        )
-        .unwrap();
+    assert_eq!(measure_labels(&mut engine, 500.0), 1);
     let builds = engine.editor.arrow_text_request_build_count();
     let first_patch = engine.acquire_patch(viewport, None).unwrap();
     let first_texts: Vec<_> = first_patch
@@ -1591,22 +1540,7 @@ fn angle_input_stage_profile() {
             .collect();
         apply(&mut engine, json!(operations)).unwrap();
     }
-    let metrics: Vec<_> = engine
-        .arrow_text_layout_requests(viewport)
-        .unwrap()
-        .iter()
-        .map(|request| {
-            (
-                request.text_id,
-                request.key,
-                TextLayoutSize::new(64.0, 24.0),
-                64.0,
-            )
-        })
-        .collect();
-    engine
-        .apply_arrow_text_measurements(viewport, &metrics)
-        .unwrap();
+    measure_labels(&mut engine, 64.0);
     let mut stages = [0.0_f64; 6];
     click(&mut engine, viewport, Point::new(100.0, 0.0));
     click(&mut engine, viewport, Point::new(0.0, 0.0));
@@ -1735,22 +1669,7 @@ fn angle_arc_drag_reuses_warm_label_metrics_and_updates_only_the_owned_pair() {
         })
         .collect();
     let ids = apply(&mut engine, json!(operations)).unwrap();
-    let metrics: Vec<_> = engine
-        .arrow_text_layout_requests(viewport)
-        .unwrap()
-        .iter()
-        .map(|request| {
-            (
-                request.text_id,
-                request.key,
-                TextLayoutSize::new(64.0, 24.0),
-                64.0,
-            )
-        })
-        .collect();
-    engine
-        .apply_arrow_text_measurements(viewport, &metrics)
-        .unwrap();
+    measure_labels(&mut engine, 64.0);
     engine
         .set_viewport_active_tool(viewport, ActiveTool::Select)
         .unwrap();

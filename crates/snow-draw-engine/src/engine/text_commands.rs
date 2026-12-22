@@ -105,9 +105,6 @@ fn text_style_from_text(text: &TextData) -> TextStyle {
 }
 
 impl Engine {
-    pub fn apply_distance_value_widths(&mut self, widths: &[(ElementId, u64, f64)]) {
-        self.editor.apply_distance_value_widths(widths);
-    }
     pub fn take_distance_value_edit_request(
         &mut self,
         viewport: ViewportId,
@@ -157,6 +154,22 @@ impl Engine {
         self.model.arrow_label_bindings().len()
     }
 
+    pub fn measure_pending_arrow_text(
+        &mut self,
+        measure: impl FnMut(
+            &crate::ArrowTextLayoutRequest,
+        ) -> Result<crate::ArrowTextMetrics, ErrorCode>,
+    ) -> Result<MutationResult, ErrorCode> {
+        if self
+            .editor
+            .measure_pending_arrow_text(&self.model, measure)?
+        {
+            self.refresh_all_viewports()
+        } else {
+            Ok(MutationResult::default())
+        }
+    }
+
     pub fn arrow_text_layout_requests(
         &self,
         viewport: ViewportId,
@@ -165,32 +178,11 @@ impl Engine {
         Ok(self.editor.arrow_text_layout_requests(&self.model))
     }
 
-    pub fn apply_arrow_text_measurements(
-        &mut self,
-        viewport: ViewportId,
-        layouts: &[(ElementId, u64, TextLayoutSize, f64)],
-    ) -> Result<MutationResult, ErrorCode> {
-        self.ensure_viewport(viewport)?;
-        if self
-            .editor
-            .apply_arrow_text_measurements(&self.model, layouts)?
-        {
-            self.refresh_all_viewports()
-        } else {
-            Ok(MutationResult::default())
-        }
-    }
-
     /// Invalidate host metrics before obtaining and applying replacement layouts.
     /// No intermediate scene is published with the now-missing measurements.
-    pub fn invalidate_arrow_text_measurements(
-        &mut self,
-        viewport: ViewportId,
-    ) -> Result<(), ErrorCode> {
-        self.ensure_viewport(viewport)?;
+    pub fn invalidate_arrow_text_measurements(&mut self) {
         self.speech_bubble_layout_origin = None;
         self.editor.invalidate_arrow_text_measurements();
-        Ok(())
     }
 
     pub fn arrow_text_target(

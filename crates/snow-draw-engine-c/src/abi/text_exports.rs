@@ -23,172 +23,68 @@ pub unsafe extern "C" fn snow_runtime_arrow_text_count(runtime: SnowRuntime) -> 
 }
 
 /// # Safety
-/// Handles must be live and `out_items` must hold `capacity` entries when nonzero.
-/// `out_count` must be writable.
+/// The runtime and output must be live. The synchronous callback must not re-enter
+/// this runtime or retain the borrowed pointers, and must accept the supplied context.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn snow_viewport_get_arrow_text_layout_requests(
+pub unsafe extern "C" fn snow_runtime_measure_pending_arrow_text(
     runtime: SnowRuntime,
-    viewport: SnowViewport,
-    out_items: *mut SnowArrowTextLayoutRequest,
-    capacity: u32,
-    out_count: *mut u32,
+    measure: Option<SnowArrowTextMeasurer>,
+    context: *mut std::ffi::c_void,
+    out_changed_viewports: *mut SnowChangedViewportList,
 ) -> SnowError {
     ffi_error(|| {
-        if out_count.is_null() || (capacity != 0 && out_items.is_null()) {
+        let Some(measure) = measure else {
+            return SnowError::InvalidArgument;
+        };
+        if out_changed_viewports.is_null() {
             return SnowError::InvalidArgument;
         }
-        ffi_status(with_runtime_viewport_ref(
-            runtime,
-            viewport,
-            |engine, id| {
-                let requests = engine
-                    .arrow_text_layout_requests(id)
-                    .map_err(SnowError::from)?;
-                write_out(out_count, requests.len() as u32);
-                if capacity != 0 {
-                    if capacity < requests.len() as u32 {
-                        return Err(SnowError::InvalidArgument);
+        write_out(out_changed_viewports, std::ptr::null_mut());
+        ffi_status(with_runtime_impl_mut(runtime, |state| {
+            let result = state
+                .runtime
+                .measure_pending_arrow_text(|request| {
+                    let item = text_measurement_item(&request.text);
+                    let mut metrics = SnowArrowTextLayoutMetrics::default();
+                    let ok = unsafe {
+                        measure(
+                            context,
+                            &item,
+                            request.max_width,
+                            request.distance_value_chars,
+                            &mut metrics,
+                        )
+                    };
+                    if ok == 0 {
+                        return Err(snow_draw_engine::ErrorCode::Internal);
                     }
-                    for (index, request) in requests.into_iter().enumerate() {
-                        let info = snow_draw_engine::TextElementInfo {
-                            id: request.text_id,
-                            arrow_id: Some(request.arrow_id),
-                            bubble_id: None,
-                            bubble_body: None,
-                            text_ink_reserve: request.text.text_ink_reserve,
-                            arrow_width: request.arrow_width,
-                            center: request.text.center,
-                            width: request.text.width(),
-                            height: request.text.height(),
-                            content_width: request.text.layout.ink().map_or(0.0, |ink| ink.width()),
-                            content_height: request
-                                .text
-                                .layout
-                                .ink()
-                                .map_or(0.0, |ink| ink.height()),
-                            rotation: request.text.rotation,
-                            text: request.text.text.clone(),
-                            font_size: request.text.font_size,
-                            bold: request.text.bold,
-                            italic: request.text.italic,
-                            font_family: request.text.font_family.clone(),
-                            horizontal_align: request.text.horizontal_align,
-                            vertical_align: request.text.vertical_align,
-                            auto_resize: request.text.auto_resize,
-                            measure_natural_width: true,
-                        };
-                        let style = snow_draw_engine::TextStyle {
-                            color: request.text.color,
-                            font_size: request.text.font_size,
-                            bold: request.text.bold,
-                            italic: request.text.italic,
-                            font_family: request.text.font_family,
-                            fill: request.text.fill,
-                            fill_style: request.text.fill_style,
-                            stroke: request.text.stroke,
-                            stroke_width: request.text.stroke_width,
-                            corner_radii: request.text.corner_radii,
-                            horizontal_align: request.text.horizontal_align,
-                            vertical_align: request.text.vertical_align,
-                            opacity: request.text.opacity,
-                        };
-                        write_out(
-                            unsafe { out_items.add(index) },
-                            SnowArrowTextLayoutRequest {
-                                info: snow_text_element_info_from_rust(info),
-                                style: style.into(),
-                                key: request.key,
-                                max_width: request.max_width,
-                                distance_value_chars: request.distance_value_chars,
-                            },
-                        );
-                    }
-                }
-                Ok(())
-            },
-        ))
+                    Ok(snow_draw_engine::ArrowTextMetrics {
+                        size: metrics.size.into(),
+                        natural_width: metrics.natural_width,
+                        distance_value_width: metrics.distance_value_width,
+                    })
+                })
+                .map_err(SnowError::from)?;
+            if !result.changed_viewports.is_empty() {
+                write_changed_viewports(out_changed_viewports, result.changed_viewports);
+            }
+            Ok(())
+        }))
     })
 }
 
 /// Invalidate font-dependent metrics before requesting replacement layouts.
 /// # Safety
-/// Handles must be live.
+/// The runtime handle must be live.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn snow_viewport_invalidate_arrow_text_layouts(
+pub unsafe extern "C" fn snow_runtime_invalidate_arrow_text_layouts(
     runtime: SnowRuntime,
-    viewport: SnowViewport,
 ) -> SnowError {
     ffi_error(|| {
-        ffi_status(with_runtime_viewport_mut(
-            runtime,
-            viewport,
-            |engine, id| {
-                engine
-                    .invalidate_arrow_text_measurements(id)
-                    .map_err(SnowError::from)
-            },
-        ))
-    })
-}
-
-/// # Safety
-/// Handles must be live, `layouts` must hold `count` entries and output must be writable.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn snow_viewport_apply_arrow_text_layout_metrics_ex(
-    runtime: SnowRuntime,
-    viewport: SnowViewport,
-    layouts: *const SnowArrowTextLayoutMetrics,
-    count: u32,
-    out_changed_viewports: *mut SnowChangedViewportList,
-) -> SnowError {
-    ffi_error(|| {
-        if out_changed_viewports.is_null() || (count != 0 && layouts.is_null()) {
-            return SnowError::InvalidArgument;
-        }
-        let layouts = if count == 0 {
-            &[]
-        } else {
-            unsafe { std::slice::from_raw_parts(layouts, count as usize) }
-        };
-        if layouts
-            .iter()
-            .any(|r| !r.distance_value_width.is_finite() || r.distance_value_width < 0.0)
-        {
-            return SnowError::InvalidArgument;
-        }
-        let value_widths: Vec<_> = layouts
-            .iter()
-            .map(|r| {
-                (
-                    snow_element_id_to_rust(r.text_id),
-                    r.key,
-                    r.distance_value_width,
-                )
-            })
-            .collect();
-        let layouts: Vec<_> = layouts
-            .iter()
-            .map(|r| {
-                (
-                    snow_element_id_to_rust(r.text_id),
-                    r.key,
-                    r.size.into(),
-                    r.natural_width,
-                )
-            })
-            .collect();
-        ffi_status(with_runtime_viewport_mut(
-            runtime,
-            viewport,
-            |engine, id| {
-                let result = engine
-                    .apply_arrow_text_measurements(id, &layouts)
-                    .map_err(SnowError::from)?;
-                engine.apply_distance_value_widths(&value_widths);
-                write_changed_viewports(out_changed_viewports, result.changed_viewports);
-                Ok(())
-            },
-        ))
+        ffi_status(with_runtime_impl_mut(runtime, |state| {
+            state.runtime.invalidate_arrow_text_measurements();
+            Ok(())
+        }))
     })
 }
 

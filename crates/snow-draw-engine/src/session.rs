@@ -265,7 +265,7 @@ impl Engine {
         self.model = replacement.model;
         self.history = replacement.history;
         self.speech_bubble_layout_origin = None;
-        self.editor.reset_editing_state();
+        self.editor.reset_for_document_replacement();
         self.editor
             .advance_serial_number_counters_for_insertions(&self.model, self.model.paint_order());
         self.scene_cache = Default::default();

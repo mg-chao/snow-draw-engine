@@ -207,7 +207,7 @@ fn label(engine: &mut Engine, viewport: ViewportId, owner: ElementId, text: &str
 }
 
 #[test]
-fn arrow_text_metric_batches_roll_back_invalid_results_and_ignore_stale_duplicates() {
+fn arrow_text_measurement_is_atomic_and_visits_each_pending_label_once() {
     let (mut engine, viewport, owner) = setup();
     label(&mut engine, viewport, owner, "batch label");
     engine
@@ -224,20 +224,18 @@ fn arrow_text_metric_batches_roll_back_invalid_results_and_ignore_stale_duplicat
         .unwrap()
         .composer
         .current_cursor();
-    let metric = |index: usize, width| {
-        let request = &requests[index];
-        (
-            request.text_id,
-            request.key,
-            TextLayoutSize::new(width, 24.0),
-            0.0,
-        )
+    let metric = |width| crate::ArrowTextMetrics {
+        size: TextLayoutSize::new(width, 24.0),
+        natural_width: 0.0,
+        distance_value_width: 0.0,
     };
-    assert_eq!(
-        engine
-            .apply_arrow_text_measurements(viewport, &[metric(0, 80.0), metric(1, f64::INFINITY),]),
-        Err(ErrorCode::InvalidArgument)
-    );
+    let mut calls = 0;
+    let result = engine.measure_pending_arrow_text(|_| {
+        calls += 1;
+        Ok(metric(if calls == 1 { 80.0 } else { f64::INFINITY }))
+    });
+    assert_eq!(calls, 2);
+    assert_eq!(result, Err(ErrorCode::InvalidArgument));
     assert_eq!(engine.editor.snapshot(), before);
     assert_eq!(
         engine.arrow_text_layout_requests(viewport).unwrap(),
@@ -251,14 +249,18 @@ fn arrow_text_metric_batches_roll_back_invalid_results_and_ignore_stale_duplicat
             .current_cursor(),
         cursor
     );
-    let mut stale = metric(0, 40.0);
-    stale.1 = stale.1.wrapping_add(1);
+    let mut seen = std::collections::HashSet::new();
     engine
-        .apply_arrow_text_measurements(
-            viewport,
-            &[stale, metric(0, 80.0), metric(0, 40.0), metric(1, 100.0)],
-        )
+        .measure_pending_arrow_text(|request| {
+            assert!(seen.insert(request.text_id));
+            Ok(metric(if request.text_id == requests[0].text_id {
+                80.0
+            } else {
+                100.0
+            }))
+        })
         .unwrap();
+    assert_eq!(seen.len(), 2);
     assert!(
         engine
             .arrow_text_layout_requests(viewport)
@@ -287,24 +289,22 @@ fn arrow_text_metric_batches_roll_back_invalid_results_and_ignore_stale_duplicat
         .unwrap()
         .composer
         .current_cursor();
-    for layouts in [vec![], vec![metric(0, 40.0)]] {
-        assert!(
-            engine
-                .apply_arrow_text_measurements(viewport, &layouts)
-                .unwrap()
-                .changed_viewports
-                .is_empty()
-        );
-        assert_eq!(engine.editor.snapshot(), before);
-        assert_eq!(
-            engine
-                .viewport_slot(viewport)
-                .unwrap()
-                .composer
-                .current_cursor(),
-            cursor
-        );
-    }
+    assert!(
+        engine
+            .measure_pending_arrow_text(|_| panic!("warm labels need no measurement"))
+            .unwrap()
+            .changed_viewports
+            .is_empty()
+    );
+    assert_eq!(engine.editor.snapshot(), before);
+    assert_eq!(
+        engine
+            .viewport_slot(viewport)
+            .unwrap()
+            .composer
+            .current_cursor(),
+        cursor
+    );
 }
 
 #[test]
@@ -879,7 +879,7 @@ fn arrow_text_invalid_ownership_rolls_back_the_entire_transaction() {
 }
 
 #[test]
-fn arrow_text_measurements_are_keyed_and_join_the_next_geometry_transaction() {
+fn arrow_text_measurements_join_the_next_geometry_transaction() {
     let (mut engine, viewport, owner) = setup();
     let text_id = label(&mut engine, viewport, owner, "wrapping layout");
     let request = engine
@@ -891,30 +891,14 @@ fn arrow_text_measurements_are_keyed_and_join_the_next_geometry_transaction() {
         engine.model.arrow(owner).unwrap().width
     );
     engine
-        .apply_arrow_text_measurements(
-            viewport,
-            &[(
-                text_id,
-                request.key + 1,
-                TextLayoutSize::new(80.0, 90.0),
-                0.0,
-            )],
-        )
-        .unwrap();
-    assert_eq!(
-        engine.arrow_text_layout_requests(viewport).unwrap().len(),
-        1
-    );
-    engine
-        .apply_arrow_text_measurements(
-            viewport,
-            &[(
-                text_id,
-                request.key,
-                TextLayoutSize::with_content(80.0, 90.0, 72.0, 90.0),
-                0.0,
-            )],
-        )
+        .measure_pending_arrow_text(|pending| {
+            assert_eq!(pending, &request);
+            Ok(crate::ArrowTextMetrics {
+                size: TextLayoutSize::with_content(80.0, 90.0, 72.0, 90.0),
+                natural_width: 0.0,
+                distance_value_width: 0.0,
+            })
+        })
         .unwrap();
     assert!(
         engine

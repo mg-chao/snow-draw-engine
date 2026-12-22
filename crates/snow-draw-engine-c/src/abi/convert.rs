@@ -549,14 +549,16 @@ impl From<SnowTextLayoutSize> for TextLayoutSize {
     }
 }
 
-pub(crate) fn measure_restored_text(
-    callback: SnowTextLayoutMeasurer,
-    text: &snow_draw_engine::TextData,
-) -> Result<TextLayoutSize, snow_draw_engine::ErrorCode> {
+// The UTF-8 fields borrow the source strings for a synchronous host measurement.
+pub(crate) fn text_measurement_item(text: &snow_draw_engine::TextData) -> SnowSceneDisplayItem {
     let family = text.font_family.as_deref().unwrap_or_default();
-    let item = SnowSceneDisplayItem {
+    SnowSceneDisplayItem {
         kind: SnowSceneDisplayItemKind::Text,
+        center_x: text.center.x,
+        center_y: text.center.y,
+        rotation: text.rotation,
         width: text.width(),
+        height: text.height(),
         font_size: text.font_size,
         text_bold: u8::from(text.bold),
         text_italic: u8::from(text.italic),
@@ -566,7 +568,14 @@ pub(crate) fn measure_restored_text(
         font_family_utf8: family.as_ptr().cast(),
         font_family_utf8_len: family.len() as u32,
         ..Default::default()
-    };
+    }
+}
+
+pub(crate) fn measure_restored_text(
+    callback: SnowTextLayoutMeasurer,
+    text: &snow_draw_engine::TextData,
+) -> Result<TextLayoutSize, snow_draw_engine::ErrorCode> {
+    let item = text_measurement_item(text);
     let mut measured = SnowTextLayoutSize::default();
     if unsafe { callback(&item, &mut measured) } == 0 {
         return Err(snow_draw_engine::ErrorCode::Internal);

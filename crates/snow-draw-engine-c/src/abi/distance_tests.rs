@@ -228,34 +228,69 @@ fn distance_ffi_validates_and_supplies_complete_provisional_label() {
             .unwrap();
     }
     assert!(!state.runtime.has_document_content());
-    let mut count = 0;
-    let mut request = SnowArrowTextLayoutRequest::default();
-    unsafe {
+    #[derive(Default)]
+    struct ObservedLabel {
+        text: String,
+        font_size: f64,
+        center_x: f64,
+        rotation: f64,
+        value_chars: u32,
+        calls: usize,
+    }
+    unsafe extern "C" fn measure(
+        context: *mut std::ffi::c_void,
+        item: *const SnowSceneDisplayItem,
+        max_width: f64,
+        value_chars: u32,
+        output: *mut SnowArrowTextLayoutMetrics,
+    ) -> u8 {
+        let observed = unsafe { &mut *context.cast::<ObservedLabel>() };
+        let item = unsafe { &*item };
+        let bytes = unsafe {
+            std::slice::from_raw_parts(item.text_utf8.cast::<u8>(), item.text_utf8_len as usize)
+        };
+        observed.text = String::from_utf8_lossy(bytes).into_owned();
+        observed.font_size = item.font_size;
+        observed.center_x = item.center_x;
+        observed.rotation = item.rotation;
+        observed.value_chars = value_chars;
+        observed.calls += 1;
+        unsafe {
+            *output = SnowArrowTextLayoutMetrics {
+                size: SnowTextLayoutSize {
+                    width: max_width.min(80.0),
+                    height: 24.0,
+                    ..Default::default()
+                },
+                natural_width: 80.0,
+                distance_value_width: 40.0,
+            };
+        }
+        1
+    }
+    let resolve = |state: &mut SnowRuntimeImpl, observed: &mut ObservedLabel| unsafe {
+        let mut changed = std::ptr::null_mut();
         assert_eq!(
-            snow_viewport_get_arrow_text_layout_requests(
-                &mut state,
-                &mut viewport,
-                &mut request,
-                1,
-                &mut count
+            snow_runtime_measure_pending_arrow_text(
+                state,
+                Some(measure),
+                std::ptr::from_mut(observed).cast(),
+                &mut changed,
             ),
             SnowError::Ok
         );
-    }
-    assert_eq!(count, 1);
-    let text = String::from_utf8(
-        request.info.text_utf8[..request.info.text_utf8_len as usize]
-            .iter()
-            .map(|c| *c as u8)
-            .collect(),
-    )
-    .unwrap();
-    assert_eq!(text, "400 cm");
-    assert_eq!(request.info.font_size, 20.0);
-    assert_eq!(request.style.font_size, 20.0);
-    assert_eq!(request.info.center_x, -100.0);
-    assert_eq!(request.info.rotation, 0.0);
-    let old_key = request.key;
+        snow_changed_viewports_destroy(changed);
+    };
+    let mut observed = ObservedLabel::default();
+    resolve(&mut state, &mut observed);
+    resolve(&mut state, &mut observed);
+    assert_eq!(observed.calls, 1);
+    assert_eq!(observed.text, "400 cm");
+    assert_eq!(observed.value_chars, 3);
+    assert_eq!(observed.font_size, 20.0);
+    assert_eq!(observed.center_x, -100.0);
+    assert_eq!(observed.rotation, 0.0);
+
     state
         .runtime
         .process_input(
@@ -273,27 +308,9 @@ fn distance_ffi_validates_and_supplies_complete_provisional_label() {
             }),
         )
         .unwrap();
-    unsafe {
-        assert_eq!(
-            snow_viewport_get_arrow_text_layout_requests(
-                &mut state,
-                &mut viewport,
-                &mut request,
-                1,
-                &mut count
-            ),
-            SnowError::Ok
-        );
-    }
-    assert_ne!(request.key, old_key);
-    let text = String::from_utf8(
-        request.info.text_utf8[..request.info.text_utf8_len as usize]
-            .iter()
-            .map(|c| *c as u8)
-            .collect(),
-    )
-    .unwrap();
-    assert_eq!(text, "600 cm");
+    resolve(&mut state, &mut observed);
+    assert_eq!(observed.calls, 2);
+    assert_eq!(observed.text, "600 cm");
 }
 
 #[test]

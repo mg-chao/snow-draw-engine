@@ -14,19 +14,7 @@ pub struct SnowImageStripEdit {
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct SnowArrowTextLayoutRequest {
-    pub info: SnowTextElementInfo,
-    pub style: SnowTextStyle,
-    pub key: u64,
-    pub max_width: f64,
-    pub distance_value_chars: u32,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct SnowArrowTextLayoutMetrics {
-    pub text_id: SnowElementId,
-    pub key: u64,
     pub size: SnowTextLayoutSize,
     pub natural_width: f64,
     pub distance_value_width: f64,

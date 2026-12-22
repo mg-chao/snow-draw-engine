@@ -95,7 +95,7 @@ fn speech_bubble_direct_text_commits_allow_passive_remeasurement() {
         let (mut engine, viewport, owner) = create(HighlightShape::Rectangle, 180.0, 90.0);
         let label = directly_commit_label(&mut engine, viewport, owner, edit_existing);
         let original = body(&engine, owner);
-        engine.invalidate_arrow_text_measurements(viewport).unwrap();
+        engine.invalidate_arrow_text_measurements();
         let request = engine
             .speech_bubble_text_layout_requests(viewport)
             .unwrap()

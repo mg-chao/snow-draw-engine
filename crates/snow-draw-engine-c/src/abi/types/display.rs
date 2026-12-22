@@ -3,6 +3,14 @@ use super::*;
 pub type SnowTextLayoutMeasurer =
     unsafe extern "C" fn(*const SnowSceneDisplayItem, *mut SnowTextLayoutSize) -> u8;
 
+pub type SnowArrowTextMeasurer = unsafe extern "C" fn(
+    *mut std::ffi::c_void,
+    *const SnowSceneDisplayItem,
+    f64,
+    u32,
+    *mut SnowArrowTextLayoutMetrics,
+) -> u8;
+
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SnowSceneDisplayItemKind {

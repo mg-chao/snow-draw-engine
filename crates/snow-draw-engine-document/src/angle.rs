@@ -451,16 +451,18 @@ fn format_angle_value(angle: AngleAnnotation, radians: f64) -> String {
 
 pub fn angle_label_anchor(arrow: &ArrowData, layout: TextLayoutSize) -> Option<Point<f64>> {
     let geometry = angle_geometry(arrow)?;
-    Some(label_anchor(geometry, arrow.stroke_width, layout))
+    Some(geometry.label_anchor(arrow.stroke_width, layout))
 }
 
-fn label_anchor(geometry: AngleGeometry, stroke_width: f64, layout: TextLayoutSize) -> Point<f64> {
-    let offset =
-        geometry.radius + layout.width().hypot(layout.height()) / 2.0 + 6.0 + stroke_width / 2.0;
-    Point::new(
-        geometry.vertex.x + geometry.bisector.x * offset,
-        geometry.vertex.y + geometry.bisector.y * offset,
-    )
+impl AngleGeometry {
+    pub fn label_anchor(&self, stroke_width: f64, layout: TextLayoutSize) -> Point<f64> {
+        let offset =
+            self.radius + layout.width().hypot(layout.height()) / 2.0 + 6.0 + stroke_width / 2.0;
+        Point::new(
+            self.vertex.x + self.bisector.x * offset,
+            self.vertex.y + self.bisector.y * offset,
+        )
+    }
 }
 
 pub fn angle_label(arrow: &ArrowData, layout: Option<TextLayoutSize>) -> Option<TextData> {
@@ -469,7 +471,7 @@ pub fn angle_label(arrow: &ArrowData, layout: Option<TextLayoutSize>) -> Option<
     let layout = layout.unwrap_or_else(|| TextLayoutSize::new(1.0, font_size * 1.2));
     Some(TextData {
         mirrored: arrow.label_axes.mirrored,
-        center: label_anchor(geometry, arrow.stroke_width, layout),
+        center: geometry.label_anchor(arrow.stroke_width, layout),
         layout,
         rotation: arrow.label_axes.rotation(),
         text: format_angle_value(arrow.angle?, geometry.sweep),

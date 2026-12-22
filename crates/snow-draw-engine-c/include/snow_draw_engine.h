@@ -1037,27 +1037,15 @@ SnowError snow_viewport_apply_speech_bubble_text_layout_metrics_ex(
     SnowRuntime runtime, SnowViewport viewport, const SnowSpeechBubbleTextLayoutMetrics* items,
     uint32_t count, SnowChangedViewportList* out_changed);
 
-typedef struct SnowArrowTextLayoutRequest {
-    SnowTextElementInfo info;
-    SnowTextStyle style;
-    uint64_t key;
-    double max_width;
-    uint32_t distance_value_chars;
-} SnowArrowTextLayoutRequest;
-
 typedef struct SnowArrowTextLayoutMetrics {
-    SnowElementId text_id;
-    uint64_t key;
     SnowTextLayoutSize size;
-    /* Natural layout width; size.width must be min(natural_width, max_width).
-       Zero means
-     * unknown and restricts reuse to the original constraint. */
+    /* size.width is min(natural_width, max_width). Zero denotes an unknown natural width. */
     double natural_width;
     double distance_value_width;
 } SnowArrowTextLayoutMetrics;
 
 /* Call before requesting replacement layouts after host font or DPI changes. */
-SnowError snow_viewport_invalidate_arrow_text_layouts(SnowRuntime runtime, SnowViewport viewport);
+SnowError snow_runtime_invalidate_arrow_text_layouts(SnowRuntime runtime);
 
 /* Pending host measurement for the empty label attached by an active serial
    number drag; measure the empty draft for this font and apply the result. */
@@ -1084,12 +1072,6 @@ SnowError snow_viewport_commit_distance_value_ex(SnowRuntime runtime, SnowViewpo
                                                  SnowElementId owner, double value,
                                                  SnowChangedViewportList* out_changed_viewports);
 
-SnowError snow_viewport_get_arrow_text_layout_requests(SnowRuntime runtime, SnowViewport viewport,
-                                                       SnowArrowTextLayoutRequest* out_items,
-                                                       uint32_t capacity, uint32_t* out_count);
-SnowError snow_viewport_apply_arrow_text_layout_metrics_ex(
-    SnowRuntime runtime, SnowViewport viewport, const SnowArrowTextLayoutMetrics* layouts,
-    uint32_t count, SnowChangedViewportList* out_changed_viewports);
 SnowError snow_viewport_get_bound_label_layout_request(SnowRuntime runtime, SnowViewport viewport,
                                                        SnowSerialLabelLayoutRequest* out_request,
                                                        uint8_t* out_has_request);
@@ -1462,6 +1444,17 @@ typedef struct SnowSceneDisplayItem {
 /* Synchronous measurement of restored text. The item supplies its full UTF-8
    text, font and saved wrap width. Return nonzero after writing the layout. */
 typedef uint8_t (*SnowTextLayoutMeasurer)(const SnowSceneDisplayItem*, SnowTextLayoutSize*);
+
+/* Measures pending arrow, distance and angle labels as one atomic batch. The callback
+   receives borrowed full-length UTF-8 text and font data only for the duration of
+   the call. Do not re-enter this runtime. Return zero to reject the whole batch.
+   On success out_changed_viewports is null when no viewport needs publishing. */
+typedef uint8_t (*SnowArrowTextMeasurer)(void* context, const SnowSceneDisplayItem* item,
+                                         double max_width, uint32_t distance_value_chars,
+                                         SnowArrowTextLayoutMetrics* out_metrics);
+SnowError snow_runtime_measure_pending_arrow_text(SnowRuntime runtime,
+                                                  SnowArrowTextMeasurer measure, void* context,
+                                                  SnowChangedViewportList* out_changed_viewports);
 
 SnowError snow_runtime_create_from_drawing(const uint8_t* bytes, size_t size,
                                            const SnowRuntimeConfig* config, uint8_t history_only,

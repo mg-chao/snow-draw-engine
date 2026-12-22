@@ -181,9 +181,6 @@ impl EditorSession {
         }
         Ok(())
     }
-    pub fn apply_distance_value_widths(&mut self, widths: &[(ElementId, u64, f64)]) {
-        self.editor.apply_distance_value_widths(widths);
-    }
     pub fn take_distance_value_edit_request(&mut self) -> Option<ElementId> {
         self.editor.state.pending_distance_value_edit.take()
     }
@@ -264,24 +261,14 @@ impl EditorSession {
     pub fn invalidate_arrow_text_measurements(&mut self) {
         self.editor.invalidate_arrow_text_measurements();
     }
-    pub fn apply_arrow_text_measurements(
+    pub fn measure_pending_arrow_text(
         &mut self,
         document: &DocumentModel,
-        layouts: &[(ElementId, u64, TextLayoutSize, f64)],
+        measure: impl FnMut(
+            &crate::ArrowTextLayoutRequest,
+        ) -> Result<crate::ArrowTextMetrics, ErrorCode>,
     ) -> Result<bool, ErrorCode> {
-        self.editor.apply_arrow_text_measurements(document, layouts)
-    }
-
-    pub fn apply_arrow_text_measurement(
-        &mut self,
-        document: &DocumentModel,
-        id: ElementId,
-        key: u64,
-        size: TextLayoutSize,
-        natural_width: f64,
-    ) -> Result<bool, ErrorCode> {
-        self.editor
-            .apply_arrow_text_measurement(document, id, key, size, natural_width)
+        self.editor.measure_pending_arrow_text(document, measure)
     }
     pub fn append_arrow_text_layouts(
         &self,
@@ -543,16 +530,22 @@ impl EditorSession {
         self.editor.pending_capture_release = false;
     }
 
-    /// Discards measurements, numbering sequences, and transient storage from the old document.
-    pub fn reset_document_retained_state(&mut self, initial_serial_number: &SerialNumberStyle) {
+    /// A new document can reuse both the revision and element IDs of the old one.
+    /// Retain creation preferences, but never reuse measurements or pending requests.
+    pub fn reset_for_document_replacement(&mut self) {
         self.editor.reset_editing_state();
         self.editor.invalidate_arrow_text_measurements();
-        self.editor.state.arrow_text_measurements = std::collections::HashMap::new();
+        self.editor.state.arrow_text_measurements = Default::default();
         self.editor.speech_bubble_layouts = Default::default();
         self.editor.speech_bubble_text_cache = Default::default();
         self.editor.speech_bubble_draft_geometry = None;
         self.editor.state.selection = Default::default();
         self.editor.state.ui = Default::default();
+    }
+
+    /// Discards measurements, numbering sequences, and transient storage from the old document.
+    pub fn reset_document_retained_state(&mut self, initial_serial_number: &SerialNumberStyle) {
+        self.reset_for_document_replacement();
         // Counters and explicit starts belong to a document, unlike creation appearance.
         let state = &mut self.editor.state;
         state.serial_number_values_by_numeric_type = [1; 5];

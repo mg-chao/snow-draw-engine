@@ -40,7 +40,7 @@ fn passive_tail_fixture(
             }),
         )
         .unwrap();
-    engine.invalidate_arrow_text_measurements(viewport).unwrap();
+    engine.invalidate_arrow_text_measurements();
     let request = engine
         .speech_bubble_text_layout_requests(viewport)
         .unwrap()

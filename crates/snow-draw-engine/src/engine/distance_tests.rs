@@ -18,6 +18,14 @@ use snow_draw_engine_interaction::{
     Modifiers, PointerButton, PointerButtons, PointerDevice, PointerEvent, PointerEventType,
 };
 
+fn label_metrics(width: f64) -> crate::ArrowTextMetrics {
+    crate::ArrowTextMetrics {
+        size: TextLayoutSize::new(width, 24.0),
+        natural_width: width,
+        distance_value_width: 0.0,
+    }
+}
+
 fn setup() -> (Engine, ViewportId) {
     let mut engine = Engine::default();
     let viewport = engine.create_viewport(ViewportConfig::default()).unwrap();
@@ -119,20 +127,8 @@ fn distance_input_and_host_metrics_publish_one_incremental_patch() {
             PointerEventType::Move,
             Point::new(x, 0.0),
         );
-        let request = engine
-            .arrow_text_layout_requests(viewport)
-            .unwrap()
-            .remove(0);
         let result = engine
-            .apply_arrow_text_measurements(
-                viewport,
-                &[(
-                    request.text_id,
-                    request.key,
-                    TextLayoutSize::new(64.0, 24.0),
-                    64.0,
-                )],
-            )
+            .measure_pending_arrow_text(|_| Ok(label_metrics(64.0)))
             .unwrap();
         assert!(result.changed_viewports.is_empty());
         for &(id, cursor) in &cursors {
@@ -347,20 +343,8 @@ fn distance_font_scaling_is_consistent_in_preview_edits_imports_and_restored_ses
         engine
             .select_element_with_viewport_changes(viewport, id)
             .unwrap();
-        let request = engine
-            .arrow_text_layout_requests(viewport)
-            .unwrap()
-            .remove(0);
         engine
-            .apply_arrow_text_measurements(
-                viewport,
-                &[(
-                    request.text_id,
-                    request.key,
-                    TextLayoutSize::new(84.0, 24.0),
-                    84.0,
-                )],
-            )
+            .measure_pending_arrow_text(|_| Ok(label_metrics(84.0)))
             .unwrap();
         assert!(
             engine
@@ -555,15 +539,7 @@ fn distance_live_preview_measures_an_unwrapped_short_label_without_document_elem
         assert!(request.max_width.is_finite() && request.max_width >= 10000.0);
         assert!(engine.model.paint_order().is_empty());
         engine
-            .apply_arrow_text_measurements(
-                viewport,
-                &[(
-                    request.text_id,
-                    request.key,
-                    TextLayoutSize::new(200.0, 24.0),
-                    200.0,
-                )],
-            )
+            .measure_pending_arrow_text(|_| Ok(label_metrics(200.0)))
             .unwrap();
         let items = scene(&engine, viewport);
         let rendered = items
@@ -668,18 +644,7 @@ fn distance_zero_finish_cancel_and_tool_change_discard_provisional_labels() {
             .unwrap()
             .remove(0);
         assert_ne!(old.text_id, new.text_id);
-        assert!(
-            !engine
-                .editor
-                .apply_arrow_text_measurement(
-                    &engine.model,
-                    old.text_id,
-                    old.key,
-                    TextLayoutSize::new(120.0, 24.0),
-                    120.0
-                )
-                .unwrap()
-        );
+        assert_ne!(old.key, new.key);
     }
 }
 
@@ -1276,10 +1241,7 @@ fn distance_final_pointer_position_invalidates_preview_metrics_before_commit() {
         .unwrap()
         .remove(0);
     engine
-        .apply_arrow_text_measurements(
-            viewport,
-            &[(old.text_id, old.key, TextLayoutSize::new(40.0, 24.0), 40.0)],
-        )
+        .measure_pending_arrow_text(|_| Ok(label_metrics(40.0)))
         .unwrap();
     // Hosts deliver the final position as a preview move and measure it before release.
     pointer(
@@ -1296,28 +1258,9 @@ fn distance_final_pointer_position_invalidates_preview_metrics_before_commit() {
     assert_eq!(final_request.arrow_width, 100.0);
     assert_eq!(old.text_id, final_request.text_id);
     assert_ne!(old.key, final_request.key);
-    assert!(
-        !engine
-            .editor
-            .apply_arrow_text_measurement(
-                &engine.model,
-                old.text_id,
-                old.key,
-                TextLayoutSize::new(40.0, 24.0),
-                40.0
-            )
-            .unwrap()
-    );
+
     engine
-        .apply_arrow_text_measurements(
-            viewport,
-            &[(
-                final_request.text_id,
-                final_request.key,
-                TextLayoutSize::new(64.0, 24.0),
-                64.0,
-            )],
-        )
+        .measure_pending_arrow_text(|_| Ok(label_metrics(64.0)))
         .unwrap();
     pointer(
         &mut engine,
@@ -1485,23 +1428,16 @@ fn distance_inline_value_hit_uses_numeric_metrics_and_keeps_owner_selected() {
         )
         .unwrap()[0];
         engine.set_viewport_active_tool(viewport, tool).unwrap();
-        let request = engine
-            .arrow_text_layout_requests(viewport)
-            .unwrap()
-            .remove(0);
-        assert_eq!(request.distance_value_chars, 3);
         engine
-            .apply_arrow_text_measurements(
-                viewport,
-                &[(
-                    request.text_id,
-                    request.key,
-                    TextLayoutSize::new(80.0, 24.0),
-                    80.0,
-                )],
-            )
+            .measure_pending_arrow_text(|request| {
+                assert_eq!(request.distance_value_chars, 3);
+                Ok(crate::ArrowTextMetrics {
+                    size: TextLayoutSize::new(80.0, 24.0),
+                    natural_width: 80.0,
+                    distance_value_width: 40.0,
+                })
+            })
             .unwrap();
-        engine.apply_distance_value_widths(&[(request.text_id, request.key, 40.0)]);
         pointer(
             &mut engine,
             viewport,

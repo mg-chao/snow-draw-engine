@@ -5,7 +5,7 @@ use snow_draw_engine_core::{DrawRect, ErrorCode, Point, ViewportQuery, canvas_vi
 use snow_draw_engine_document::{
     ArrowData, DocumentDelta, DocumentRevision, ElementData, ElementId, Operation, TextData,
     TextLayoutSize, Transaction, arrow_text_anchor, arrow_text_max_width, text_hit_test,
-    text_with_measured_layout, validate_text_layout_size,
+    validate_text_layout_size,
 };
 use snow_draw_engine_model::{DocumentModel, SpatialIndex};
 
@@ -26,6 +26,13 @@ pub struct ArrowTextLayoutRequest {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+pub struct ArrowTextMetrics {
+    pub size: TextLayoutSize,
+    pub natural_width: f64,
+    pub distance_value_width: f64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub(crate) struct ArrowTextMeasurement {
     pub text_id: ElementId,
     pub key: u64,
@@ -38,9 +45,13 @@ pub(crate) struct ArrowTextMeasurement {
 #[derive(Clone, Debug)]
 struct CachedArrowText {
     request: ArrowTextLayoutRequest,
-    preview: TextData,
-    preview_bounds: DrawRect,
-    preview_needed: bool,
+    preview: Option<LabelPreview>,
+}
+
+#[derive(Clone, Debug)]
+struct LabelPreview {
+    text: TextData,
+    bounds: DrawRect,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -57,7 +68,81 @@ pub(crate) struct ArrowTextCache {
     builds: u64,
 }
 
+impl ArrowTextCache {
+    fn update_preview(
+        &mut self,
+        owner: ElementId,
+        original: &TextData,
+        measurement: Option<&ArrowTextMeasurement>,
+    ) {
+        let Some(entry) = self.entries.get_mut(&owner) else {
+            return;
+        };
+        let measurement = measurement.filter(|m| m.matches(&entry.request));
+        if measurement.is_some() {
+            self.pending.remove(&owner);
+        } else {
+            self.pending.insert(owner);
+        }
+        // The request and its key depend on typography and the width constraint,
+        // not on measured bounds. Only the preview and its spatial index change.
+        entry.preview = entry.request.preview(original, measurement);
+        self.preview_index
+            .update_bounds(owner, entry.preview.as_ref().map(|p| p.bounds));
+    }
+}
+
+impl ArrowTextLayoutRequest {
+    fn preview(
+        &self,
+        original: &TextData,
+        measurement: Option<&ArrowTextMeasurement>,
+    ) -> Option<LabelPreview> {
+        if measurement.is_none() && self.text == *original {
+            return None;
+        }
+        let text = self.clone().into_text(measurement);
+        (text != *original).then(|| LabelPreview {
+            bounds: snow_draw_engine_document::text_bounds(&text),
+            text,
+        })
+    }
+
+    fn into_text(mut self, measurement: Option<&ArrowTextMeasurement>) -> TextData {
+        if let Some(measurement) = measurement {
+            self.text.layout = measurement.size;
+        }
+        if let Some(geometry) = self.angle_geometry {
+            self.text.center = geometry.label_anchor(self.angle_stroke_width, self.text.layout);
+        }
+        self.text
+    }
+}
+
 impl ArrowTextMeasurement {
+    fn new(request: &ArrowTextLayoutRequest, metrics: ArrowTextMetrics) -> Result<Self, ErrorCode> {
+        let size = validate_text_layout_size(metrics.size)?;
+        let natural_width = metrics.natural_width;
+        if !natural_width.is_finite()
+            || natural_width < 0.0
+            || !metrics.distance_value_width.is_finite()
+            || metrics.distance_value_width < 0.0
+            || size.width() > request.max_width + 0.01
+            || (natural_width > 0.0
+                && (size.width() - natural_width.min(request.max_width)).abs() > 0.01)
+        {
+            return Err(ErrorCode::InvalidArgument);
+        }
+        Ok(Self {
+            text_id: request.text_id,
+            key: request.key,
+            size,
+            text_key: request.text_key,
+            natural_width,
+            distance_value_width: metrics.distance_value_width.min(size.width()),
+        })
+    }
+
     fn matches(&self, request: &ArrowTextLayoutRequest) -> bool {
         self.text_id == request.text_id
             && (self.key == request.key
@@ -75,8 +160,8 @@ fn request(
     text: &TextData,
     generation: u64,
 ) -> ArrowTextLayoutRequest {
-    let derived = snow_draw_engine_document::generated_annotation_label(arrow, Some(text.layout));
-    let text = derived.as_ref().unwrap_or(text);
+    let mut text = snow_draw_engine_document::generated_annotation_label(arrow, Some(text.layout))
+        .unwrap_or_else(|| text.clone());
     let max_width = arrow_text_max_width(arrow, text.font_size);
     let mut key = std::collections::hash_map::DefaultHasher::new();
     generation.hash(&mut key);
@@ -90,7 +175,6 @@ fn request(
     (text.vertical_align as u8).hash(&mut key);
     let text_key = key.finish();
     max_width.to_bits().hash(&mut key);
-    let mut text = text.clone();
     if !arrow.is_angle() {
         text.center = arrow_text_anchor(arrow);
     }
@@ -210,31 +294,18 @@ impl Editor {
                 continue;
             };
             let request = request(owner, text_id, arrow, text, cache.generation);
-            let pending = !self
-                .state
-                .arrow_text_measurements
-                .get(&text_id)
-                .is_some_and(|measurement| measurement.matches(&request));
-            let preview = self.measured_arrow_text(request.clone());
-            let preview_bounds = snow_draw_engine_document::text_bounds(&preview);
-            let preview_needed = &preview != text;
-            cache
-                .preview_index
-                .update_bounds(owner, preview_needed.then_some(preview_bounds));
             cache.builds += 1;
-            if pending {
-                cache.pending.insert(owner);
-            } else {
-                cache.pending.remove(&owner);
-            }
             cache.entries.insert(
                 owner,
                 CachedArrowText {
                     request,
-                    preview,
-                    preview_bounds,
-                    preview_needed,
+                    preview: None,
                 },
+            );
+            cache.update_preview(
+                owner,
+                text,
+                self.state.arrow_text_measurements.get(&text_id),
             );
         }
     }
@@ -244,18 +315,6 @@ impl Editor {
         self.state.arrow_text_measurement_generation =
             self.state.arrow_text_measurement_generation.wrapping_add(1);
         *self.arrow_text_cache.borrow_mut() = ArrowTextCache::default();
-    }
-
-    pub fn apply_distance_value_widths(&mut self, widths: &[(ElementId, u64, f64)]) {
-        for &(id, key, width) in widths {
-            if let Some(metrics) = self.state.arrow_text_measurements.get_mut(&id)
-                && metrics.key == key
-                && width.is_finite()
-                && width >= 0.0
-            {
-                metrics.distance_value_width = width.min(metrics.size.width());
-            }
-        }
     }
 
     pub(crate) fn distance_value_hit(
@@ -400,6 +459,26 @@ impl Editor {
         &self,
         document: &DocumentModel,
     ) -> Vec<ArrowTextLayoutRequest> {
+        let mut requests = Vec::new();
+        self.visit_pending_arrow_text(document, |request| {
+            requests.push(request.clone());
+            Ok(())
+        })
+        .expect("collecting requests is infallible");
+        requests.sort_unstable_by_key(|request| {
+            document.paint_rank(request.arrow_id).unwrap_or(u32::MAX)
+        });
+        requests
+    }
+
+    fn visit_pending_arrow_text(
+        &self,
+        document: &DocumentModel,
+        mut visit: impl FnMut(&ArrowTextLayoutRequest) -> Result<(), ErrorCode>,
+    ) -> Result<(), ErrorCode> {
+        if document.arrow_label_bindings().is_empty() && self.state.creation_preview.is_none() {
+            return Ok(());
+        }
         let arrows: HashMap<_, _> = self
             .preview_selection_arrows(document)
             .into_iter()
@@ -407,12 +486,14 @@ impl Editor {
             .collect();
         self.prepare_arrow_text_cache(document);
         let cache = self.arrow_text_cache.borrow();
-        let mut requests: Vec<_> = cache
-            .pending
-            .iter()
-            .filter(|owner| !arrows.contains_key(owner))
-            .filter_map(|owner| cache.entries.get(owner).map(|entry| entry.request.clone()))
-            .collect();
+        for owner in &cache.pending {
+            if !arrows.contains_key(owner)
+                && let Some(entry) = cache.entries.get(owner)
+            {
+                visit(&entry.request)?;
+            }
+        }
+        drop(cache);
         for (owner, arrow) in arrows {
             let Some(text_id) = arrow.text_element_id else {
                 continue;
@@ -433,11 +514,9 @@ impl Editor {
                 .get(&text_id)
                 .is_some_and(|measurement| measurement.matches(&request))
             {
-                requests.push(request);
+                visit(&request)?;
             }
         }
-        requests.sort_unstable_by_key(|request| document.paint_rank(request.arrow_id));
-        drop(cache);
         if let Some(request) = self.distance_creation_layout_request(document)
             && !self
                 .state
@@ -445,9 +524,24 @@ impl Editor {
                 .get(&request.text_id)
                 .is_some_and(|m| m.matches(&request))
         {
-            requests.push(request);
+            visit(&request)?;
         }
-        requests
+        Ok(())
+    }
+
+    /// Borrow each pending request exactly once. Publish only after the host has
+    /// supplied valid measurements for the entire batch, including any draft.
+    pub fn measure_pending_arrow_text(
+        &mut self,
+        document: &DocumentModel,
+        mut measure: impl FnMut(&ArrowTextLayoutRequest) -> Result<ArrowTextMetrics, ErrorCode>,
+    ) -> Result<bool, ErrorCode> {
+        let mut measured = Vec::new();
+        self.visit_pending_arrow_text(document, |request| {
+            measured.push(ArrowTextMeasurement::new(request, measure(request)?)?);
+            Ok(())
+        })?;
+        Ok(self.publish_arrow_text_measurements(document, measured))
     }
 
     pub(crate) fn distance_creation_layout_request(
@@ -491,72 +585,26 @@ impl Editor {
         Some((request.text_id, self.measured_arrow_text(request)))
     }
 
-    pub fn apply_arrow_text_measurement(
+    fn publish_arrow_text_measurements(
         &mut self,
         document: &DocumentModel,
-        text_id: ElementId,
-        key: u64,
-        size: TextLayoutSize,
-        natural_width: f64,
-    ) -> Result<bool, ErrorCode> {
-        self.apply_arrow_text_measurements(document, &[(text_id, key, size, natural_width)])
-    }
-
-    pub fn apply_arrow_text_measurements(
-        &mut self,
-        document: &DocumentModel,
-        layouts: &[(ElementId, u64, TextLayoutSize, f64)],
-    ) -> Result<bool, ErrorCode> {
-        if layouts.is_empty() {
-            return Ok(false);
-        }
-        // Resolve previews and pending requests once for the complete host batch.
-        let mut requests: HashMap<_, _> = self
-            .arrow_text_layout_requests(document)
-            .into_iter()
-            .map(|request| (request.text_id, request))
-            .collect();
-        let mut measured = Vec::with_capacity(layouts.len());
-        for &(text_id, key, size, natural_width) in layouts {
-            let size = validate_text_layout_size(size)?;
-            // Zero preserves the exact-constraint contract for older hosts.
-            if !natural_width.is_finite() || natural_width < 0.0 {
-                return Err(ErrorCode::InvalidArgument);
-            }
-            let Some(request) = requests.get(&text_id).filter(|r| r.key == key) else {
-                continue;
-            };
-            if size.width() > request.max_width + 0.01
-                || (natural_width > 0.0
-                    && (size.width() - natural_width.min(request.max_width)).abs() > 0.01)
-            {
-                return Err(ErrorCode::InvalidArgument);
-            }
-            measured.push(ArrowTextMeasurement {
-                text_id,
-                key,
-                size,
-                text_key: request.text_key,
-                natural_width,
-                distance_value_width: 0.0,
-            });
-            // Duplicate/stale metrics in the same batch cannot overwrite a result.
-            requests.remove(&text_id);
-        }
+        measured: Vec<ArrowTextMeasurement>,
+    ) -> bool {
         if measured.is_empty() {
-            return Ok(false);
+            return false;
         }
-        // Validate the entire batch before changing state. This makes errors
-        // atomic without cloning the editor and every retained measurement.
         let preview_id = matches!(self.state.creation_preview.as_ref(),
             Some(crate::ElementCreationPreview::Arrow(arrow)) if arrow.is_generated_annotation())
         .then(|| self.distance_creation_text_id());
         self.state
             .arrow_text_measurements
             .retain(|id, _| document.text(*id).is_ok() || Some(*id) == preview_id);
+        let cache = self.arrow_text_cache.get_mut();
         for measurement in measured {
-            if let Some(owner) = document.arrow_label_owner(measurement.text_id) {
-                self.arrow_text_cache.borrow_mut().dirty.insert(owner);
+            if let Some(owner) = document.arrow_label_owner(measurement.text_id)
+                && let Ok(original) = document.text(measurement.text_id)
+            {
+                cache.update_preview(owner, original, Some(&measurement));
             }
             self.state
                 .arrow_text_measurements
@@ -564,7 +612,7 @@ impl Editor {
         }
         self.bump_scene_state_revision();
         self.bump_overlay_state_revision();
-        Ok(true)
+        true
     }
 
     fn measured_arrow_text(&self, request: ArrowTextLayoutRequest) -> TextData {
@@ -573,22 +621,7 @@ impl Editor {
             .arrow_text_measurements
             .get(&request.text_id)
             .filter(|m| m.matches(&request));
-        let mut text = request.text;
-        if let Some(measurement) = measurement {
-            text = text_with_measured_layout(&text, measurement.size)
-                .expect("arrow measurements are validated when they are applied");
-        }
-        if let Some(geometry) = request.angle_geometry {
-            let offset = geometry.radius
-                + text.layout.width().hypot(text.layout.height()) * 0.5
-                + 6.0
-                + request.angle_stroke_width / 2.0;
-            text.center = Point::new(
-                geometry.vertex.x + geometry.bisector.x * offset,
-                geometry.vertex.y + geometry.bisector.y * offset,
-            );
-        }
-        text
+        request.into_text(measurement)
     }
 
     pub(crate) fn arrow_text_previews(
@@ -622,12 +655,16 @@ impl Editor {
                     ids.iter()
                         .copied()
                         .filter(|owner| {
-                            cache.entries.get(owner).is_some_and(|entry| {
-                                entry.preview_bounds.max_x >= viewport.0
-                                    && entry.preview_bounds.min_x <= viewport.2
-                                    && entry.preview_bounds.max_y >= viewport.1
-                                    && entry.preview_bounds.min_y <= viewport.3
-                            })
+                            cache
+                                .entries
+                                .get(owner)
+                                .and_then(|entry| entry.preview.as_ref())
+                                .is_some_and(|p| {
+                                    p.bounds.max_x >= viewport.0
+                                        && p.bounds.min_x <= viewport.2
+                                        && p.bounds.max_y >= viewport.1
+                                        && p.bounds.min_y <= viewport.3
+                                })
                         })
                         .collect::<HashSet<_>>()
                 });
@@ -635,7 +672,7 @@ impl Editor {
                 cache
                     .entries
                     .get(owner)
-                    .is_some_and(|entry| entry.preview_needed)
+                    .is_some_and(|entry| entry.preview.is_some())
             }));
             candidates.extend(arrows.keys().copied());
             candidates.into_iter().collect()
@@ -663,12 +700,10 @@ impl Editor {
                         cache.generation,
                     )),
                 ));
-            } else if let Some(entry) = cache
-                .entries
-                .get(owner)
-                .filter(|entry| entry.preview_needed)
+            } else if let Some(entry) = cache.entries.get(owner)
+                && let Some(preview) = &entry.preview
             {
-                previews.push((entry.request.text_id, entry.preview.clone()));
+                previews.push((entry.request.text_id, preview.text.clone()));
             }
         }
         previews
@@ -762,6 +797,14 @@ mod tests {
     };
     use snow_draw_engine_document::{ElementMeta, RectangleData, text_bounds};
 
+    fn metrics(size: TextLayoutSize, natural_width: f64) -> ArrowTextMetrics {
+        ArrowTextMetrics {
+            size,
+            natural_width,
+            distance_value_width: 0.0,
+        }
+    }
+
     fn measurement_fixture() -> (Editor, DocumentModel, ElementId, ElementId) {
         let owner = ElementId {
             index: 0,
@@ -815,12 +858,12 @@ mod tests {
 
     #[test]
     fn natural_label_layout_survives_geometry_changes_until_wrapping_is_required() {
-        let (mut editor, mut document, owner, label) = measurement_fixture();
+        let (mut editor, mut document, owner, _) = measurement_fixture();
         let request = editor.arrow_text_layout_requests(&document).remove(0);
         let size = TextLayoutSize::with_content(360.0, 25.0, 355.0, 25.0);
         assert!(
             editor
-                .apply_arrow_text_measurement(&document, label, request.key, size, 360.0)
+                .measure_pending_arrow_text(&document, |_| Ok(metrics(size, 360.0)))
                 .unwrap()
         );
         for width in [1001.0, 2400.0, 600.0] {
@@ -833,19 +876,11 @@ mod tests {
         change_width(&mut document, owner, 300.0);
         let wrapped = editor.arrow_text_layout_requests(&document).remove(0);
         assert_eq!(wrapped.max_width, 220.0);
-        assert!(
-            !editor
-                .apply_arrow_text_measurement(&document, label, request.key, size, 360.0)
-                .unwrap()
-        );
+        assert_ne!(request.key, wrapped.key);
         editor
-            .apply_arrow_text_measurement(
-                &document,
-                label,
-                wrapped.key,
-                TextLayoutSize::new(220.0, 50.0),
-                360.0,
-            )
+            .measure_pending_arrow_text(&document, |_| {
+                Ok(metrics(TextLayoutSize::new(220.0, 50.0), 360.0))
+            })
             .unwrap();
         change_width(&mut document, owner, 400.0);
         assert_eq!(editor.arrow_text_layout_requests(&document).len(), 1);
@@ -859,13 +894,9 @@ mod tests {
         for variant in 0..6 {
             let request = editor.arrow_text_layout_requests(&document).remove(0);
             editor
-                .apply_arrow_text_measurement(
-                    &document,
-                    label,
-                    request.key,
-                    TextLayoutSize::new(100.0, 25.0),
-                    100.0,
-                )
+                .measure_pending_arrow_text(&document, |_| {
+                    Ok(metrics(TextLayoutSize::new(100.0, 25.0), 100.0))
+                })
                 .unwrap();
             let mut text = document.text(label).unwrap().clone();
             match variant {
@@ -879,33 +910,19 @@ mod tests {
             let mut tx = Transaction::new("change label typography");
             tx.update_text(label, text);
             document.apply_transaction(tx).unwrap();
-            assert_eq!(editor.arrow_text_layout_requests(&document).len(), 1);
-            assert!(
-                !editor
-                    .apply_arrow_text_measurement(
-                        &document,
-                        label,
-                        request.key,
-                        TextLayoutSize::new(100.0, 25.0),
-                        100.0
-                    )
-                    .unwrap()
-            );
+            let pending = editor.arrow_text_layout_requests(&document);
+            assert_eq!(pending.len(), 1);
+            assert_ne!(pending[0].key, request.key);
         }
     }
 
     #[test]
     fn unknown_natural_metrics_only_reuse_the_exact_constraint() {
-        let (mut editor, mut document, owner, label) = measurement_fixture();
-        let request = editor.arrow_text_layout_requests(&document).remove(0);
+        let (mut editor, mut document, owner, _) = measurement_fixture();
         editor
-            .apply_arrow_text_measurement(
-                &document,
-                label,
-                request.key,
-                TextLayoutSize::new(100.0, 25.0),
-                0.0,
-            )
+            .measure_pending_arrow_text(&document, |_| {
+                Ok(metrics(TextLayoutSize::new(100.0, 25.0), 0.0))
+            })
             .unwrap();
         assert!(editor.arrow_text_layout_requests(&document).is_empty());
         change_width(&mut document, owner, 1001.0);
@@ -913,30 +930,23 @@ mod tests {
     }
 
     #[test]
-    fn host_font_invalidation_rejects_old_results_and_requests_new_metrics() {
-        let (mut editor, document, _owner, label) = measurement_fixture();
+    fn host_font_invalidation_discards_old_results_and_requests_new_metrics() {
+        let (mut editor, document, _, _) = measurement_fixture();
         let request = editor.arrow_text_layout_requests(&document).remove(0);
-        let size = TextLayoutSize::new(100.0, 25.0);
         editor
-            .apply_arrow_text_measurement(&document, label, request.key, size, 100.0)
+            .measure_pending_arrow_text(&document, |_| {
+                Ok(metrics(TextLayoutSize::new(100.0, 25.0), 100.0))
+            })
             .unwrap();
         editor.invalidate_arrow_text_measurements();
         let replacement = editor.arrow_text_layout_requests(&document).remove(0);
         assert_ne!(replacement.key, request.key);
         assert!(
-            !editor
-                .apply_arrow_text_measurement(&document, label, request.key, size, 100.0)
-                .unwrap()
-        );
-        assert!(
             editor
-                .apply_arrow_text_measurement(
-                    &document,
-                    label,
-                    replacement.key,
-                    TextLayoutSize::new(120.0, 28.0),
-                    120.0
-                )
+                .measure_pending_arrow_text(&document, |pending| {
+                    assert_eq!(pending, &replacement);
+                    Ok(metrics(TextLayoutSize::new(120.0, 28.0), 120.0))
+                })
                 .unwrap()
         );
         assert_eq!(editor.arrow_text_previews(&document)[0].1.width(), 120.0);
@@ -944,17 +954,12 @@ mod tests {
 
     #[test]
     fn natural_label_metrics_reject_invalid_or_inconsistent_widths() {
-        let (mut editor, document, _owner, label) = measurement_fixture();
-        let request = editor.arrow_text_layout_requests(&document).remove(0);
+        let (mut editor, document, _, _) = measurement_fixture();
         for natural in [-1.0, f64::NAN, f64::INFINITY, 99.0, 101.0] {
             assert_eq!(
-                editor.apply_arrow_text_measurement(
-                    &document,
-                    label,
-                    request.key,
-                    TextLayoutSize::new(100.0, 25.0),
-                    natural
-                ),
+                editor.measure_pending_arrow_text(&document, |_| {
+                    Ok(metrics(TextLayoutSize::new(100.0, 25.0), natural))
+                }),
                 Err(ErrorCode::InvalidArgument)
             );
         }

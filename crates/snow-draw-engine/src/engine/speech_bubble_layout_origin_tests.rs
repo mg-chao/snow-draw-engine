@@ -256,7 +256,7 @@ fn speech_bubble_passive_or_stale_metrics_cannot_amend_another_history_state() {
                 engine.redo_with_viewport_changes().unwrap();
             }
             "font" => {
-                engine.invalidate_arrow_text_measurements(viewport).unwrap();
+                engine.invalidate_arrow_text_measurements();
                 engine
                     .apply_speech_bubble_text_layouts(viewport, &[metrics])
                     .unwrap();
@@ -269,7 +269,7 @@ fn speech_bubble_passive_or_stale_metrics_cannot_amend_another_history_state() {
                     .unwrap();
             }
             "metadata" | "reorder" => {
-                engine.invalidate_arrow_text_measurements(viewport).unwrap();
+                engine.invalidate_arrow_text_measurements();
                 let mut transaction = Transaction::new("nongeometry bubble update");
                 if scenario == "metadata" {
                     transaction.update_element_meta(

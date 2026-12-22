@@ -39,7 +39,7 @@ fn passive_growth(
     engine
         .reset_editing_state_with_viewport_changes(viewport)
         .unwrap();
-    engine.invalidate_arrow_text_measurements(viewport).unwrap();
+    engine.invalidate_arrow_text_measurements();
     let original_bubble = body(&engine, owner);
     let original_text = engine.model.text(label).unwrap().clone();
     let original_history = engine.serialize_document_history().unwrap();

@@ -3,7 +3,7 @@ mod api;
 mod arrow_ops;
 mod arrow_text;
 mod auto_filter_workflow;
-pub use arrow_text::ArrowTextLayoutRequest;
+pub use arrow_text::{ArrowTextLayoutRequest, ArrowTextMetrics};
 mod creation_styles;
 pub use creation_styles::{ArrowCreationScenario, BoundCreationStyles, TextCreationScenario};
 mod creation_colors;
