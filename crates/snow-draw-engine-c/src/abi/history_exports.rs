@@ -1,7 +1,8 @@
 use crate::abi::handles::*;
 use crate::abi::types::*;
+use snow_draw_engine::{HostOrientationRequest, PreparedHostOrientation};
 use snow_draw_engine_core::DrawRect;
-use snow_draw_engine_document::{ImageStripAxis, ImageStripEdit};
+use snow_draw_engine_document::{CanvasAxes, ImageStripAxis, ImageStripEdit};
 
 /// # Safety
 /// `runtime` must be a live runtime; `out_state` must be writable.
@@ -56,6 +57,117 @@ pub unsafe extern "C" fn snow_runtime_commit_host_strip_edit(
             Ok(())
         }))
     })
+}
+
+pub type SnowOrientationRequest = *mut HostOrientationRequest;
+pub type SnowPreparedOrientation = *mut Option<PreparedHostOrientation>;
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn snow_runtime_request_host_orientation(
+    runtime: SnowRuntime,
+    state: u64,
+    turns: u8,
+    mirror: u8,
+    left: f64,
+    top: f64,
+    right: f64,
+    bottom: f64,
+    out: *mut SnowOrientationRequest,
+) -> SnowError {
+    ffi_error(|| {
+        if turns > 3 || mirror > 1 || out.is_null() {
+            return SnowError::InvalidArgument;
+        }
+        ffi_status(with_runtime_ref(runtime, |engine| {
+            let request = engine
+                .request_host_orientation(
+                    state,
+                    CanvasAxes::from_quarter_turns(turns, mirror != 0),
+                    DrawRect::new(left, top, right, bottom),
+                )
+                .map_err(SnowError::from)?;
+            write_out(out, Box::into_raw(Box::new(request)));
+            Ok(())
+        }))
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn snow_runtime_request_orientation_history(
+    runtime: SnowRuntime,
+    direction: i32,
+    destination: u64,
+    out: *mut SnowOrientationRequest,
+) -> SnowError {
+    ffi_error(|| {
+        if !matches!(direction, -1 | 1) || out.is_null() {
+            return SnowError::InvalidArgument;
+        }
+        ffi_status(with_runtime_ref(runtime, |engine| {
+            let request = engine
+                .request_orientation_history(direction == 1, destination)
+                .map_err(SnowError::from)?;
+            write_out(out, Box::into_raw(Box::new(request)));
+            Ok(())
+        }))
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn snow_orientation_prepare(
+    request: SnowOrientationRequest,
+    out: *mut SnowPreparedOrientation,
+) -> SnowError {
+    ffi_error(|| {
+        if request.is_null() || out.is_null() {
+            return SnowError::InvalidArgument;
+        }
+        match unsafe { &*request }.prepare() {
+            Ok(edit) => {
+                write_out(out, Box::into_raw(Box::new(Some(edit))));
+                SnowError::Ok
+            }
+            Err(error) => SnowError::from(error),
+        }
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn snow_runtime_apply_host_orientation(
+    runtime: SnowRuntime,
+    edit: SnowPreparedOrientation,
+    out: *mut SnowChangedViewportList,
+) -> SnowError {
+    ffi_error(|| {
+        if edit.is_null() || out.is_null() {
+            return SnowError::InvalidArgument;
+        }
+        ffi_status(with_runtime_impl_mut(runtime, |runtime| {
+            let prepared = unsafe { &mut *edit }
+                .take()
+                .ok_or(SnowError::InvalidState)?;
+            let result = runtime
+                .runtime
+                .apply_host_orientation(prepared)
+                .map_err(SnowError::from)?;
+            write_changed_viewports(out, result.changed_viewports);
+            Ok(())
+        }))
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn snow_orientation_request_destroy(request: SnowOrientationRequest) {
+    if !request.is_null() {
+        ffi_void(|| drop(unsafe { Box::from_raw(request) }));
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn snow_prepared_orientation_destroy(edit: SnowPreparedOrientation) {
+    if !edit.is_null() {
+        ffi_void(|| drop(unsafe { Box::from_raw(edit) }));
+    }
 }
 
 /// # Safety
@@ -242,7 +354,79 @@ mod tests {
                 snow_runtime_commit_host_strip_edit(runtime, 1, std::ptr::null(), &mut changed),
                 SnowError::InvalidArgument
             );
+            let mut request = std::ptr::null_mut();
+            for (turns, mirror, x) in [(4, 0, 0.0), (0, 2, 0.0), (1, 0, f64::NAN)] {
+                assert_eq!(
+                    snow_runtime_request_host_orientation(
+                        runtime,
+                        1,
+                        turns,
+                        mirror,
+                        x,
+                        0.0,
+                        100.0,
+                        100.0,
+                        &mut request
+                    ),
+                    SnowError::InvalidArgument
+                );
+                assert!(request.is_null());
+            }
+            assert_eq!(
+                snow_runtime_host_history_state(runtime, 0, &mut state),
+                SnowError::Ok
+            );
+            assert_eq!(state, 0);
             snow_runtime_destroy(runtime);
+        }
+    }
+
+    #[test]
+    fn host_orientation_ffi_preparation_is_detached_and_single_use() {
+        unsafe {
+            let mut runtime = std::ptr::null_mut();
+            let mut request = std::ptr::null_mut();
+            let mut edit = std::ptr::null_mut();
+            let mut changed = std::ptr::null_mut();
+            assert_eq!(
+                snow_runtime_create_with_config(std::ptr::null(), &mut runtime),
+                SnowError::Ok
+            );
+            assert_eq!(
+                snow_runtime_request_host_orientation(
+                    runtime,
+                    1,
+                    1,
+                    0,
+                    0.0,
+                    0.0,
+                    100.0,
+                    60.0,
+                    &mut request
+                ),
+                SnowError::Ok
+            );
+            assert_eq!(snow_orientation_prepare(request, &mut edit), SnowError::Ok);
+            snow_orientation_request_destroy(request);
+            assert_eq!(
+                snow_runtime_apply_host_orientation(runtime, edit, &mut changed),
+                SnowError::Ok
+            );
+            snow_changed_viewports_destroy(changed);
+            changed = std::ptr::null_mut();
+            assert_eq!(
+                snow_runtime_apply_host_orientation(runtime, edit, &mut changed),
+                SnowError::InvalidState
+            );
+            snow_prepared_orientation_destroy(edit);
+            assert_eq!(
+                snow_runtime_request_orientation_history(runtime, -1, 0, &mut request),
+                SnowError::Ok
+            );
+            snow_runtime_destroy(runtime);
+            assert_eq!(snow_orientation_prepare(request, &mut edit), SnowError::Ok);
+            snow_orientation_request_destroy(request);
+            snow_prepared_orientation_destroy(edit);
         }
     }
 

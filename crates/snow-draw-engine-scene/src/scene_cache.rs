@@ -33,7 +33,6 @@ struct CachedSpotlightEntry {
 #[derive(Debug, Default)]
 pub struct DocumentSceneCache {
     document_revision: DocumentRevision,
-    pub(crate) order_plan: SceneOrderPlan,
     order_plan_builds: u64,
     relation_revision: u64,
     pub(crate) preview_order_plan: std::sync::Mutex<PreviewOrderPlan>,
@@ -43,6 +42,14 @@ pub struct DocumentSceneCache {
     pub(crate) preview_order_input_builds: std::sync::atomic::AtomicU64,
     pub(crate) spotlight_candidate_visits: std::sync::atomic::AtomicU64,
     pub(crate) smart_erase_candidate_visits: std::sync::atomic::AtomicU64,
+    content: SceneContent,
+}
+
+/// Owned scene data that can be built on a worker. Preview caches belong to
+/// the live viewport and never cross the thread boundary.
+#[derive(Debug, Default)]
+pub struct SceneContent {
+    order_plan: SceneOrderPlan,
     entries: HashMap<ElementId, CachedSceneEntry>,
     spotlight_entries: HashMap<ElementId, CachedSpotlightEntry>,
     smart_erase_owners: HashSet<ElementId>,
@@ -59,10 +66,9 @@ impl DocumentSceneCache {
 
     pub fn sync(&mut self, model: &DocumentModel, delta: Option<&DocumentDelta>) {
         let document_revision = model.document_revision();
-        let needs_full_rebuild = self.document_revision != document_revision
-            && (self.document_revision.0 == 0 || delta.is_none());
-
-        if needs_full_rebuild || (delta.is_none() && self.document_revision != document_revision) {
+        if self.document_revision != document_revision
+            && (self.document_revision.0 == 0 || delta.is_none())
+        {
             self.rebuild(model);
             return;
         }
@@ -101,19 +107,83 @@ impl DocumentSceneCache {
     }
 
     pub(crate) fn smart_erase_owner_ids(&self) -> impl ExactSizeIterator<Item = ElementId> + '_ {
-        self.smart_erase_owners.iter().copied()
+        self.content.smart_erase_owners.iter().copied()
     }
 
     pub(crate) fn has_visible_spotlight(&self) -> bool {
-        !self.spotlight_entries.is_empty()
+        !self.content.spotlight_entries.is_empty()
     }
 
     pub(crate) fn spotlight_entries(
         &self,
     ) -> impl ExactSizeIterator<Item = (ElementId, DisplaySpotlightCutout, DrawRect)> + '_ {
-        self.spotlight_entries
+        self.content
+            .spotlight_entries
             .iter()
             .map(|(&id, entry)| (id, entry.cutout, entry.bounds))
+    }
+
+    pub(crate) fn order_plan(&self) -> &SceneOrderPlan {
+        &self.content.order_plan
+    }
+
+    pub fn entry(&self, id: ElementId) -> Option<&SceneDisplayItem> {
+        self.content.entries.get(&id).map(|entry| &entry.item)
+    }
+
+    pub fn bounds(&self, id: ElementId) -> Option<DrawRect> {
+        self.content.entries.get(&id).map(|entry| entry.bounds)
+    }
+
+    pub fn spotlight_entry(&self, id: ElementId) -> Option<DisplaySpotlightCutout> {
+        self.content
+            .spotlight_entries
+            .get(&id)
+            .map(|entry| entry.cutout)
+    }
+
+    fn rebuild(&mut self, model: &DocumentModel) {
+        self.install(model, SceneContent::build(model));
+    }
+
+    pub fn install(&mut self, model: &DocumentModel, content: SceneContent) {
+        self.content = content;
+        self.order_plan_builds += 1;
+        self.relation_revision = model.relation_index_build_count();
+        self.document_revision = model.document_revision();
+    }
+
+    fn refresh(&mut self, model: &DocumentModel, delta: &DocumentDelta) {
+        let mut topology_changed = self.relation_revision != model.relation_index_build_count()
+            || delta.z_order_changed
+            || !delta.created.is_empty()
+            || !delta.removed.is_empty();
+        for id in &delta.removed {
+            self.content.entries.remove(id);
+            self.content.spotlight_entries.remove(id);
+            self.content.smart_erase_owners.remove(id);
+        }
+        for id in delta.touched.iter().chain(&delta.created) {
+            let old = self.entry(*id).map(|item| OrderNode::new(*id, item));
+            self.content.refresh_entry(model, *id);
+            topology_changed |= old != self.entry(*id).map(|item| OrderNode::new(*id, item));
+        }
+        if topology_changed {
+            self.content.rebuild_order(model);
+            self.order_plan_builds += 1;
+            self.relation_revision = model.relation_index_build_count();
+        }
+    }
+}
+
+impl SceneContent {
+    pub fn build(model: &DocumentModel) -> Self {
+        let mut result = Self::default();
+        for &id in model.paint_order() {
+            result.refresh_entry(model, id);
+        }
+        result.rebuild_order(model);
+        result
     }
 
     fn rebuild_order(&mut self, model: &DocumentModel) {
@@ -136,9 +206,9 @@ impl DocumentSceneCache {
         let mut nodes = Vec::with_capacity(self.entries.len());
         for &id in model.paint_order() {
             if !label_ids.contains(&id)
-                && let Some(item) = self.entry(id)
+                && let Some(entry) = self.entries.get(&id)
             {
-                nodes.push(OrderNode::new(id, item));
+                nodes.push(OrderNode::new(id, &entry.item));
             }
             if let Some(texts) = labels.get(&id) {
                 nodes.extend(texts.iter().map(|&id| OrderNode {
@@ -149,51 +219,6 @@ impl DocumentSceneCache {
             }
         }
         self.order_plan = SceneOrderPlan::new(nodes);
-        self.relation_revision = model.relation_index_build_count();
-        self.order_plan_builds += 1;
-    }
-
-    pub fn entry(&self, id: ElementId) -> Option<&SceneDisplayItem> {
-        self.entries.get(&id).map(|entry| &entry.item)
-    }
-
-    pub fn bounds(&self, id: ElementId) -> Option<DrawRect> {
-        self.entries.get(&id).map(|entry| entry.bounds)
-    }
-
-    pub fn spotlight_entry(&self, id: ElementId) -> Option<DisplaySpotlightCutout> {
-        self.spotlight_entries.get(&id).map(|entry| entry.cutout)
-    }
-
-    fn rebuild(&mut self, model: &DocumentModel) {
-        self.entries.clear();
-        self.spotlight_entries.clear();
-        self.smart_erase_owners.clear();
-        for state in model.element_states() {
-            self.refresh_entry(model, state.id);
-        }
-        self.rebuild_order(model);
-        self.document_revision = model.document_revision();
-    }
-
-    fn refresh(&mut self, model: &DocumentModel, delta: &DocumentDelta) {
-        let mut topology_changed = self.relation_revision != model.relation_index_build_count()
-            || delta.z_order_changed
-            || !delta.created.is_empty()
-            || !delta.removed.is_empty();
-        for id in &delta.removed {
-            self.entries.remove(id);
-            self.spotlight_entries.remove(id);
-            self.smart_erase_owners.remove(id);
-        }
-        for id in delta.touched.iter().chain(&delta.created) {
-            let old = self.entry(*id).map(|item| OrderNode::new(*id, item));
-            self.refresh_entry(model, *id);
-            topology_changed |= old != self.entry(*id).map(|item| OrderNode::new(*id, item));
-        }
-        if topology_changed {
-            self.rebuild_order(model);
-        }
     }
 
     fn refresh_entry(&mut self, model: &DocumentModel, id: ElementId) {
@@ -229,6 +254,7 @@ impl DocumentSceneCache {
             return;
         }
         self.spotlight_entries.remove(&id);
+        let revision = model.document_revision().0.max(1);
         let entry = match state.data {
             ElementData::Rectangle(rect)
                 if state.rect.width() > 0.0 && state.rect.height() > 0.0 =>
@@ -236,8 +262,8 @@ impl DocumentSceneCache {
                 Some(CachedSceneEntry {
                     item: scene_item_from_rect(id, *rect),
                     bounds: model
-                        .element_bounds(id)
-                        .unwrap_or_else(|_| rect_bounds(*rect)),
+                        .indexed_bounds(id)
+                        .unwrap_or_else(|| rect_bounds(*rect)),
                 })
             }
             ElementData::Filter(filter)
@@ -246,41 +272,31 @@ impl DocumentSceneCache {
                 Some(CachedSceneEntry {
                     item: scene_item_from_filter(id, *filter),
                     bounds: model
-                        .element_bounds(id)
-                        .unwrap_or_else(|_| filter_bounds(filter)),
+                        .indexed_bounds(id)
+                        .unwrap_or_else(|| filter_bounds(filter)),
                 })
             }
             ElementData::PenFilter(filter) if state.opacity > 0.0 => Some(CachedSceneEntry {
-                item: scene_item_from_pen_filter(
-                    id,
-                    filter,
-                    self.document_revision.0.wrapping_add(1).max(1),
-                ),
+                item: scene_item_from_pen_filter(id, filter, revision),
                 bounds: model
-                    .element_bounds(id)
-                    .unwrap_or_else(|_| pen_filter_bounds(filter)),
+                    .indexed_bounds(id)
+                    .unwrap_or_else(|| pen_filter_bounds(filter)),
             }),
             ElementData::Arrow(arrow) if !arrow_is_degenerate(arrow) => Some(CachedSceneEntry {
-                item: scene_item_from_arrow_revision(
-                    id,
-                    arrow.clone(),
-                    self.document_revision.0.wrapping_add(1).max(1),
-                ),
+                item: scene_item_from_arrow_revision(id, arrow.clone(), revision),
                 bounds: model
-                    .element_bounds(id)
-                    .unwrap_or_else(|_| snow_draw_engine_document::arrow_paint_bounds(arrow)),
+                    .indexed_bounds(id)
+                    .unwrap_or_else(|| snow_draw_engine_document::arrow_paint_bounds(arrow)),
             }),
             ElementData::FreeDraw(free_draw) => Some(CachedSceneEntry {
                 item: scene_item_from_free_draw(
                     id,
                     free_draw.clone(),
-                    std::sync::Arc::new(
-                        free_draw.path_geometry(self.document_revision.0.wrapping_add(1).max(1)),
-                    ),
+                    std::sync::Arc::new(free_draw.path_geometry(revision)),
                 ),
                 bounds: model
-                    .element_bounds(id)
-                    .unwrap_or_else(|_| free_draw_bounds(free_draw)),
+                    .indexed_bounds(id)
+                    .unwrap_or_else(|| free_draw_bounds(free_draw)),
             }),
             ElementData::SpeechBubble(value) => Some(CachedSceneEntry {
                 item: crate::item_conversions::scene_item_from_speech_bubble(id, value),
@@ -294,8 +310,8 @@ impl DocumentSceneCache {
                 Some(CachedSceneEntry {
                     item: scene_item_from_text(id, text.clone()),
                     bounds: model
-                        .element_bounds(id)
-                        .unwrap_or_else(|_| text_bounds(text)),
+                        .indexed_bounds(id)
+                        .unwrap_or_else(|| text_bounds(text)),
                 })
             }
             ElementData::SerialNumber(serial)
@@ -308,8 +324,8 @@ impl DocumentSceneCache {
                         model.bound_text_id_for_serial_number(id),
                     ),
                     bounds: model
-                        .element_bounds(id)
-                        .unwrap_or_else(|_| serial_number_bounds(serial)),
+                        .indexed_bounds(id)
+                        .unwrap_or_else(|| serial_number_bounds(serial)),
                 })
             }
             _ => None,

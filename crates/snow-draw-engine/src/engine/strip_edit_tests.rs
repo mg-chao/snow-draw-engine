@@ -20,6 +20,13 @@ fn apply(engine: &mut Engine, viewport: ViewportId, transaction: Transaction) {
         .unwrap();
 }
 
+fn travel_orientation(engine: &mut Engine, redo: bool, state: u64) {
+    let request = engine.request_orientation_history(redo, state).unwrap();
+    engine
+        .apply_host_orientation(request.prepare().unwrap())
+        .unwrap();
+}
+
 fn id(index: u32) -> ElementId {
     ElementId {
         index,
@@ -152,6 +159,33 @@ fn host_strip_edit_keeps_compound_objects_and_exact_history() {
     engine.travel_host_strip_history(true, 42).unwrap();
     assert_eq!(engine.document_checkpoint().unwrap(), expanded);
 
+    // A host orientation must not rewrite the earlier strip's geometry or history.
+    let turn = engine
+        .request_host_orientation(
+            43,
+            crate::CanvasAxes::from_quarter_turns(1, false),
+            DrawRect::new(0.0, 0.0, 120.0, 100.0),
+        )
+        .unwrap();
+    engine
+        .apply_host_orientation(turn.prepare().unwrap())
+        .unwrap();
+    assert_eq!(
+        engine.model.rectangle(id(2)).unwrap().center,
+        Point::new(70.0, 68.0)
+    );
+    assert_eq!(engine.model.element(id(2)).unwrap().meta, locked);
+    let rotated = engine.document_checkpoint().unwrap();
+    assert_eq!(engine.undo(), Err(ErrorCode::InvalidState));
+    travel_orientation(&mut engine, false, 42);
+    assert_eq!(engine.document_checkpoint().unwrap(), expanded);
+    engine.travel_host_strip_history(false, 0).unwrap();
+    assert_eq!(engine.document_checkpoint().unwrap(), original);
+    engine.travel_host_strip_history(true, 42).unwrap();
+    travel_orientation(&mut engine, true, 43);
+    assert_eq!(engine.document_checkpoint().unwrap(), rotated);
+    travel_orientation(&mut engine, false, 42);
+
     let mut transaction = Transaction::new("draw after expansion");
     transaction.insert_rectangle(id(7), regular, rectangle(20.0));
     apply(&mut engine, viewport, transaction);
@@ -221,6 +255,29 @@ fn host_strip_crop_keeps_filled_regions_and_remaps_unfilled_detections() {
     assert_eq!(engine.auto_filter_regions(), Some(&original));
     assert_eq!(engine.model.filter(fill_id).unwrap(), &before);
     engine.travel_host_strip_history(true, 1).unwrap();
+    assert_eq!(engine.auto_filter_regions(), Some(&expected));
+
+    let turn = engine
+        .request_host_orientation(
+            2,
+            crate::CanvasAxes::from_quarter_turns(1, false),
+            DrawRect::new(0.0, 0.0, 80.0, 100.0),
+        )
+        .unwrap();
+    engine
+        .apply_host_orientation(turn.prepare().unwrap())
+        .unwrap();
+    let rotated = engine.auto_filter_regions().unwrap();
+    assert_eq!(rotated.source_bounds, DrawRect::new(0.0, 0.0, 100.0, 80.0));
+    assert_eq!(
+        rotated.regions[0].bounds,
+        DrawRect::new(80.0, 14.0, 90.0, 28.0)
+    );
+    assert_eq!(
+        engine.model.filter(fill_id).unwrap().center,
+        Point::new(85.0, 21.0)
+    );
+    travel_orientation(&mut engine, false, 1);
     assert_eq!(engine.auto_filter_regions(), Some(&expected));
 }
 

@@ -521,7 +521,7 @@ pub(crate) fn compose_scene_render_plan(
     }
     let unchanged_overrides = overrides
         .iter()
-        .all(|(id, node)| cache.order_plan.node(*id) == node.as_ref());
+        .all(|(id, node)| cache.order_plan().node(*id) == node.as_ref());
     let creation = presentation.creation_preview.as_ref().and_then(|preview| {
         let id = model.peek_next_element_id();
         let item = match preview {
@@ -565,7 +565,7 @@ pub(crate) fn compose_scene_render_plan(
                 .and_then(new_bound_text_draft_owner)
                 .is_some_and(|owner| {
                     cache
-                        .order_plan
+                        .order_plan()
                         .node(owner)
                         .is_some_and(|node| node.effect.is_none())
                 })
@@ -575,7 +575,7 @@ pub(crate) fn compose_scene_render_plan(
         && creation.is_none_or(|node| node.effect.is_none() && !node.smart_erase)
         && draft_preserves_boundaries
     {
-        return cache.order_plan.project(items);
+        return cache.order_plan().project(items);
     }
     let key = (presentation.duplicate_preview.is_none() && unchanged_overrides).then(|| {
         PreviewOrderKey {
@@ -597,8 +597,8 @@ pub(crate) fn compose_scene_render_plan(
     cache
         .preview_order_input_builds
         .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let mut nodes = Vec::with_capacity(cache.order_plan.nodes.len() + overrides.len());
-    for node in &cache.order_plan.nodes {
+    let mut nodes = Vec::with_capacity(cache.order_plan().nodes.len() + overrides.len());
+    for node in &cache.order_plan().nodes {
         if let Some(replacement) = overrides.remove(&node.id) {
             nodes.extend(replacement);
         } else {
@@ -629,7 +629,7 @@ pub(crate) fn compose_scene_render_plan(
         }
     }
     if let Some(copy) = duplicate_preview_scene(cache, presentation) {
-        nodes.extend(copy.cache.order_plan.nodes.iter().map(|node| OrderNode {
+        nodes.extend(copy.cache.order_plan().nodes.iter().map(|node| OrderNode {
             id: copy.ids[node.id.index as usize],
             effect: node.effect,
             smart_erase: node.smart_erase,

@@ -963,6 +963,52 @@ mod tests {
     }
 
     #[test]
+    fn host_orientation_matches_pin_geometry_and_restores_the_exact_document() {
+        let mut engine = Engine::default();
+        apply(
+            &mut engine,
+            json!([
+                {"type":"distance","points":[[5,8],[25,12]],"pixel_scale":[1,3]},
+                {"type":"angle","points":[[30,20],[40,20],[45,30]]},
+                {"type":"text","bounds":[12,20,50,22],"text":"Left"},
+                {"type":"serial_number","center":[85,28],"number":7},
+                {"type":"freehand","points":[[15.1,3],[20,8],[41,13]]},
+                {"type":"watermark","text":"mark","style":{"rotation":30}}
+            ]),
+        )
+        .unwrap();
+        let original = engine.document_checkpoint().unwrap();
+        for turns in 0..4 {
+            for mirror in [false, true] {
+                let axes = crate::CanvasAxes::from_quarter_turns(turns, mirror);
+                if axes.is_identity() {
+                    continue;
+                }
+                let bounds = crate::DrawRect::new(-4.25, 10.5, 80.25, 120.5);
+                let pin = engine
+                    .reoriented_document_session(axes.anchored(bounds).unwrap())
+                    .unwrap();
+                let mut engine = engine.clone_document_session();
+                let request = engine.request_host_orientation(1, axes, bounds).unwrap();
+                engine
+                    .apply_host_orientation(request.prepare().unwrap())
+                    .unwrap();
+                assert_eq!(engine.document_checkpoint(), pin.document_checkpoint());
+                let request = engine.request_orientation_history(false, 0).unwrap();
+                engine
+                    .apply_host_orientation(request.prepare().unwrap())
+                    .unwrap();
+                assert_eq!(engine.document_checkpoint().unwrap(), original);
+                let request = engine.request_orientation_history(true, 1).unwrap();
+                engine
+                    .apply_host_orientation(request.prepare().unwrap())
+                    .unwrap();
+                assert_eq!(engine.document_checkpoint(), pin.document_checkpoint());
+            }
+        }
+    }
+
+    #[test]
     fn reorient_measurement_labels_preserves_values_and_anchors() {
         use snow_draw_engine_document::{angle_label, distance_label};
         let mut engine = Engine::new(EngineConfig::default());
