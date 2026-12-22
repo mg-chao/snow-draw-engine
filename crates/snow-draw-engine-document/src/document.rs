@@ -652,7 +652,7 @@ impl MosaicPaint {
     }
 
     pub fn shows_outline(self) -> bool {
-        self.effect_type().is_some() && !self.is_restore() && !self.is_smart_erase()
+        self.effect_type().is_some() && !self.is_smart_erase()
     }
 
     pub fn matches_region(self, other: Self) -> bool {

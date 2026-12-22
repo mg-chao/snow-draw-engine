@@ -678,8 +678,8 @@ mod tests {
     }
 
     #[test]
-    fn rectangle_filter_outline_tracks_rotated_bounds_at_each_zoom() {
-        use snow_draw_engine_document::FilterData;
+    fn rectangle_filter_and_eraser_outlines_track_rotated_bounds_at_each_zoom() {
+        use snow_draw_engine_document::{CanvasFilterType, FilterData, MosaicPaint};
 
         let filter = FilterData {
             center: Point::new(60.0, 40.0),
@@ -689,15 +689,24 @@ mod tests {
             opacity: 0.0,
             ..FilterData::default()
         };
-        let mut presentation = EditorPresentationState {
+        let preview = |filter| EditorPresentationState {
             creation_preview: Some(ElementCreationPreview::Filter(filter)),
             ..EditorPresentationState::default()
+        };
+        let eraser = FilterData {
+            paint: MosaicPaint::effect(CanvasFilterType::RestoreBackground, 1.0),
+            opacity: 1.0,
+            ..filter
         };
         for zoom in [0.5, 2.0] {
             let mut view = frame_view();
             view.camera.zoom = zoom;
-            let draft = compose_overlay_items(SnapConfig::default(), &presentation, view);
+            let draft = compose_overlay_items(SnapConfig::default(), &preview(filter), view);
             assert_eq!(draft.len(), 1);
+            assert_eq!(
+                compose_overlay_items(SnapConfig::default(), &preview(eraser), view),
+                draft
+            );
             let outline = overlay_rect(&draft, 0);
             assert_eq!(outline.kind, UiShapeKind::RectangleFilterOutline);
             assert_eq!((outline.center_x, outline.center_y), (60.0, 40.0));
@@ -718,16 +727,16 @@ mod tests {
             );
         }
 
-        presentation.creation_preview = Some(ElementCreationPreview::Filter(FilterData {
-            paint: snow_draw_engine_document::MosaicPaint::effect(
-                snow_draw_engine_document::CanvasFilterType::RestoreBackground,
-                1.0,
-            ),
-            ..filter
-        }));
-        assert!(
-            compose_overlay_items(SnapConfig::default(), &presentation, frame_view()).is_empty()
-        );
+        for paint in [
+            MosaicPaint::effect(CanvasFilterType::SmartErase, 1.0),
+            MosaicPaint::solid(TRANSPARENT),
+        ] {
+            let presentation = preview(FilterData { paint, ..filter });
+            assert!(
+                compose_overlay_items(SnapConfig::default(), &presentation, frame_view())
+                    .is_empty()
+            );
+        }
     }
 
     #[test]
