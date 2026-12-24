@@ -525,7 +525,7 @@ fn auto_filter_legacy_sessions_and_history_default_to_unidentified() {
     for version in [1, 2] {
         for history_only in [false, true] {
             let bytes = if history_only {
-                e.serialize_document_history().unwrap()
+                std::sync::Arc::new(e.serialize_document_history().unwrap())
             } else {
                 e.serialize_document_session().unwrap()
             };

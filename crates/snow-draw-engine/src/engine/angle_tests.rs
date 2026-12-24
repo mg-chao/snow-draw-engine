@@ -1892,7 +1892,7 @@ fn angle_legacy_session_and_history_normalize_both_stacks_without_losing_entries
     source.undo().unwrap();
     for history_only in [false, true] {
         let bytes = if history_only {
-            source.serialize_document_history()
+            source.serialize_document_history().map(std::sync::Arc::new)
         } else {
             source.serialize_document_session()
         }

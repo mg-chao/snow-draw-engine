@@ -725,7 +725,7 @@ fn eraser_filters_direct_and_imported_arrow_bindings_are_rejected_atomically() {
 
         for history_only in [false, true] {
             let bytes = if history_only {
-                engine.serialize_document_history().unwrap()
+                std::sync::Arc::new(engine.serialize_document_history().unwrap())
             } else {
                 engine.serialize_document_session().unwrap()
             };

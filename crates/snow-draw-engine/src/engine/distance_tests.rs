@@ -426,13 +426,13 @@ fn distance_sessions_with_legacy_linear_fonts_restore_and_keep_history() {
         }
         for history_only in [false, true] {
             let bytes = if history_only {
-                engine.serialize_document_history().unwrap()
+                std::sync::Arc::new(engine.serialize_document_history().unwrap())
             } else {
                 engine.serialize_document_session().unwrap()
             };
             // Recreate the fonts stored by the previous linear sizing rule in both
             // the document and history operations, retaining the measured layouts.
-            let legacy = String::from_utf8(bytes)
+            let legacy = std::str::from_utf8(&bytes)
                 .unwrap()
                 .replace("\"font_size\":28.284271247461902", "\"font_size\":40.0")
                 .replace("\"font_size\":44.721359549995796", "\"font_size\":100.0");

@@ -1021,7 +1021,7 @@ fn arrow_text_version_one_sessions_without_ownership_remain_readable() {
     let (engine, _, owner) = setup();
     for history_only in [false, true] {
         let bytes = if history_only {
-            engine.serialize_document_history()
+            engine.serialize_document_history().map(std::sync::Arc::new)
         } else {
             engine.serialize_document_session()
         }

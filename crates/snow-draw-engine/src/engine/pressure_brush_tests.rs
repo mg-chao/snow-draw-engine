@@ -108,7 +108,7 @@ fn pressure_brush_profiles_round_trip_session_history_and_template() {
     let original = engine.model.free_draw(id).unwrap().clone();
     for history_only in [false, true] {
         let bytes = if history_only {
-            engine.serialize_document_history()
+            engine.serialize_document_history().map(std::sync::Arc::new)
         } else {
             engine.serialize_document_session()
         }
@@ -155,7 +155,7 @@ fn pressure_brush_legacy_payloads_default_to_regular_without_profiles() {
     let (engine, _, id) = stroke(BrushMode::Regular);
     for history_only in [false, true] {
         let bytes = if history_only {
-            engine.serialize_document_history()
+            engine.serialize_document_history().map(std::sync::Arc::new)
         } else {
             engine.serialize_document_session()
         }

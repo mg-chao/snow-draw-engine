@@ -81,7 +81,7 @@ fn legacy_speech_bubble_persistence_migrates_document_editor_and_both_history_st
     let source = text_history_fixture();
     for history_only in [false, true] {
         let bytes = if history_only {
-            source.serialize_document_history()
+            source.serialize_document_history().map(std::sync::Arc::new)
         } else {
             source.serialize_document_session()
         }
@@ -255,7 +255,7 @@ fn speech_bubble_persistence_migration_keeps_current_and_malformed_payloads_stri
     let source = text_history_fixture();
     for history_only in [false, true] {
         let bytes = if history_only {
-            source.serialize_document_history()
+            source.serialize_document_history().map(std::sync::Arc::new)
         } else {
             source.serialize_document_session()
         }

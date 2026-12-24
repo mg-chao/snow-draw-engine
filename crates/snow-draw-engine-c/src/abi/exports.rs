@@ -171,10 +171,10 @@ pub unsafe extern "C" fn snow_runtime_document_checkpoint_bytes(
     serialize_runtime_bytes(runtime, out_bytes, Runtime::document_checkpoint)
 }
 
-fn serialize_runtime_bytes(
+fn serialize_runtime_bytes<B: Into<std::sync::Arc<Vec<u8>>>>(
     runtime: SnowRuntime,
     out_bytes: *mut SnowSerializedBytes,
-    serialize: fn(&Runtime) -> Result<Vec<u8>, snow_draw_engine::ErrorCode>,
+    serialize: fn(&Runtime) -> Result<B, snow_draw_engine::ErrorCode>,
 ) -> SnowError {
     ffi_error(|| {
         if out_bytes.is_null() {
@@ -189,7 +189,9 @@ fn serialize_runtime_bytes(
         };
         write_out(
             out_bytes,
-            Box::into_raw(Box::new(SnowSerializedBytesImpl { bytes })),
+            Box::into_raw(Box::new(SnowSerializedBytesImpl {
+                bytes: bytes.into(),
+            })),
         );
         SnowError::Ok
     })
@@ -923,7 +925,7 @@ mod session_tests {
                     snow_serialized_bytes_data(bytes, &mut data, &mut size),
                     SnowError::Ok
                 );
-                assert_eq!(std::slice::from_raw_parts(data, size), expected);
+                assert_eq!(std::slice::from_raw_parts(data, size), expected.as_slice());
                 snow_serialized_bytes_destroy(bytes);
                 assert_eq!(
                     serialize(std::ptr::null_mut(), &mut bytes),
@@ -949,6 +951,7 @@ mod session_tests {
                 SnowError::Ok
             );
             assert!(!snapshot.is_null());
+            assert!(std::sync::Arc::ptr_eq(&expected, &(*snapshot).bytes));
             assert_eq!(
                 snow_runtime_serialize_document_session_bytes(runtime, std::ptr::null_mut()),
                 SnowError::InvalidArgument
@@ -960,7 +963,7 @@ mod session_tests {
                 snow_serialized_bytes_data(snapshot, &mut data, &mut size),
                 SnowError::Ok
             );
-            assert_eq!(std::slice::from_raw_parts(data, size), expected);
+            assert_eq!(std::slice::from_raw_parts(data, size), expected.as_slice());
             assert_eq!(
                 snow_serialized_bytes_data(snapshot, std::ptr::null_mut(), &mut size),
                 SnowError::InvalidArgument

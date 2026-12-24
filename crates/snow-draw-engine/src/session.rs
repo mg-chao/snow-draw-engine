@@ -1,3 +1,6 @@
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+
 use serde::{Deserialize, Serialize};
 use snow_draw_engine_core::ErrorCode;
 use snow_draw_engine_document::{
@@ -69,8 +72,62 @@ struct DocumentSessionRef<'a> {
     schema_version: u32,
     document: &'a Document,
     history: &'a HistoryStore,
+    editor: &'a PersistedEditorSession,
+    session_config_seeded: bool,
+}
+
+// A document can be replaced at the same revision, or allocate an ID without
+// committing an edit. History and creation preferences also change independently.
+#[derive(Debug, PartialEq)]
+struct SessionKey {
+    document: (u64, snow_draw_engine_document::DocumentRevision),
+    next_id: snow_draw_engine_document::ElementId,
+    history: u64,
     editor: PersistedEditorSession,
     session_config_seeded: bool,
+}
+
+#[derive(Debug)]
+struct CachedSession {
+    key: SessionKey,
+    bytes: Arc<Vec<u8>>,
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct SessionCache {
+    entry: Mutex<Option<Box<CachedSession>>>,
+}
+
+// Keep at most one serialized session per engine. Bound the combined retained
+// buffer capacity across windows, including documents pending async destruction.
+const SESSION_CACHE_BUDGET: usize = 2 * MAX_DOCUMENT_SESSION_BYTES;
+static CACHED_SESSION_BYTES: AtomicUsize = AtomicUsize::new(0);
+
+fn reserve_session_capacity(usage: &AtomicUsize, capacity: usize) -> bool {
+    usage
+        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |used| {
+            used.checked_add(capacity)
+                .filter(|total| *total <= SESSION_CACHE_BUDGET)
+        })
+        .is_ok()
+}
+
+impl CachedSession {
+    fn retain(key: SessionKey, bytes: &Arc<Vec<u8>>) -> Option<Box<Self>> {
+        if !reserve_session_capacity(&CACHED_SESSION_BYTES, bytes.capacity()) {
+            return None;
+        }
+        Some(Box::new(Self {
+            key,
+            bytes: Arc::clone(bytes),
+        }))
+    }
+}
+
+impl Drop for CachedSession {
+    fn drop(&mut self) {
+        CACHED_SESSION_BYTES.fetch_sub(self.bytes.capacity(), Ordering::Relaxed);
+    }
 }
 
 #[derive(Serialize)]
@@ -131,15 +188,36 @@ impl Engine {
         serialize_bounded(&template)
     }
 
-    pub fn serialize_document_session(&self) -> Result<Vec<u8>, ErrorCode> {
-        let session = DocumentSessionRef {
-            schema_version: DOCUMENT_SESSION_SCHEMA_VERSION,
-            document: self.model.document(),
-            history: &self.history,
+    /// Share immutable bytes while the complete persisted session is unchanged.
+    /// An exhausted cache budget never prevents a save.
+    pub fn serialize_document_session(&self) -> Result<Arc<Vec<u8>>, ErrorCode> {
+        let key = SessionKey {
+            document: self.model.query_cache_key(),
+            next_id: self.model.peek_next_element_id(),
+            history: self.history.mutation_generation(),
             editor: self.editor.persisted(),
             session_config_seeded: self.session_config_seeded,
         };
-        serialize_bounded(&session)
+        let mut cache = self
+            .session_cache
+            .entry
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(entry) = cache.as_ref()
+            && entry.key == key
+        {
+            return Ok(Arc::clone(&entry.bytes));
+        }
+        *cache = None;
+        let bytes = Arc::new(serialize_bounded(&DocumentSessionRef {
+            schema_version: DOCUMENT_SESSION_SCHEMA_VERSION,
+            document: self.model.document(),
+            history: &self.history,
+            editor: &key.editor,
+            session_config_seeded: key.session_config_seeded,
+        })?);
+        *cache = CachedSession::retain(key, &bytes);
+        Ok(bytes)
     }
 
     /// A restorable session of committed content without undo/redo or transient editor state.
@@ -150,7 +228,7 @@ impl Engine {
             schema_version: DOCUMENT_SESSION_SCHEMA_VERSION,
             document: self.model.document(),
             history: &HistoryStore::default(),
-            editor: self.editor.persisted(),
+            editor: &self.editor.persisted(),
             session_config_seeded: self.session_config_seeded,
         };
         serialize_bounded(&session)
@@ -262,6 +340,7 @@ impl Engine {
         let replacement =
             Self::restore_history_with_text_layouts(bytes, self.config.clone(), measure)?;
         self.style_preview = None;
+        self.session_cache = Default::default();
         self.model = replacement.model;
         self.history = replacement.history;
         self.speech_bubble_layout_origin = None;
@@ -286,6 +365,76 @@ mod tests {
         WatermarkConfig, WatermarkTemplateApplicationTime,
     };
     use snow_draw_engine_editor::ActiveTool;
+
+    #[test]
+    fn session_cache_reservations_cannot_exceed_the_shared_budget() {
+        let usage = AtomicUsize::new(SESSION_CACHE_BUDGET - 4096);
+        assert!(!reserve_session_capacity(&usage, 4097));
+        assert!(reserve_session_capacity(&usage, 4096));
+        assert!(!reserve_session_capacity(&usage, 1));
+        assert_eq!(usage.load(Ordering::Relaxed), SESSION_CACHE_BUDGET);
+    }
+
+    #[test]
+    fn session_reuse_tracks_document_history_editor_and_replacement() {
+        fn check_refresh(engine: &Engine, previous: &Arc<Vec<u8>>) -> Arc<Vec<u8>> {
+            let current = engine.serialize_document_session().unwrap();
+            assert!(!Arc::ptr_eq(previous, &current));
+            let reference = DocumentSession {
+                schema_version: DOCUMENT_SESSION_SCHEMA_VERSION,
+                document: engine.model.document().clone(),
+                history: engine.history.clone(),
+                editor: engine.editor.persisted(),
+                session_config_seeded: engine.session_config_seeded,
+            };
+            assert_eq!(current.as_slice(), serde_json::to_vec(&reference).unwrap());
+            assert!(Arc::ptr_eq(
+                &current,
+                &engine.serialize_document_session().unwrap()
+            ));
+            current
+        }
+
+        let mut engine = Engine::default();
+        let initial = engine.serialize_document_session().unwrap();
+        engine.model.allocate_element_id();
+        check_refresh(&engine, &initial);
+
+        let mut engine = Engine::default();
+        let fresh = engine.serialize_document_session().unwrap();
+        engine.session_config_seeded = !engine.session_config_seeded;
+        let seeded = check_refresh(&engine, &fresh);
+        engine
+            .set_creation_color(Some(ColorRgba8 {
+                r: 11,
+                g: 33,
+                b: 55,
+                a: 255,
+            }))
+            .unwrap();
+        let styled = check_refresh(&engine, &seeded);
+        engine
+            .apply_annotation_json(
+                br#"{"version":1,"operations":[{"type":"rectangle","bounds":[10,20,30,40]}]}"#,
+            )
+            .unwrap();
+        let edited = check_refresh(&engine, &styled);
+        engine.undo().unwrap();
+        assert!(engine.model.paint_order().is_empty());
+        let undone = check_refresh(&engine, &edited);
+        engine.redo().unwrap();
+        assert_eq!(engine.model.paint_order().len(), 1);
+        let redone = check_refresh(&engine, &undone);
+        engine.commit_host_history_state(42).unwrap();
+        let host = check_refresh(&engine, &redone);
+        let history = engine.serialize_document_history().unwrap();
+        engine
+            .replace_history_with_text_layouts(&history, None)
+            .unwrap();
+        let replaced = check_refresh(&engine, &host);
+        engine.clear_document_preserving_viewports().unwrap();
+        check_refresh(&engine, &replaced);
+    }
 
     #[test]
     fn filter_defaults_read_version_17_geometry_and_upgrade_to_style_only() {
@@ -350,7 +499,7 @@ mod tests {
             .remove("boundStyles")
             .unwrap();
         for (payload, profiles) in [
-            (bytes, custom),
+            (Arc::unwrap_or_clone(bytes), custom),
             (serde_json::to_vec(&legacy).unwrap(), seed),
         ] {
             let restored = Engine::from_serialized_document_session(&payload).unwrap();
@@ -388,6 +537,7 @@ mod tests {
     #[test]
     fn current_snapshot_and_checkpoint_ignore_oversized_history() {
         let mut engine = Engine::default();
+        let old_session = Arc::downgrade(&engine.serialize_document_session().unwrap());
         let initial_snapshot = engine.serialize_document_snapshot().unwrap();
         let initial_checkpoint = engine.document_checkpoint().unwrap();
         let selection = engine.editor.capture_document_sync_snapshot(&engine.model);
@@ -406,6 +556,7 @@ mod tests {
             engine.serialize_document_session().unwrap_err(),
             ErrorCode::InvalidState
         );
+        assert!(old_session.upgrade().is_none());
         assert_eq!(
             engine.serialize_document_snapshot().unwrap(),
             initial_snapshot
@@ -633,7 +784,7 @@ mod tests {
             editor: engine.editor.persisted(),
             session_config_seeded: engine.session_config_seeded,
         };
-        assert_eq!(bytes, serde_json::to_vec(&legacy).unwrap());
+        assert_eq!(bytes.as_slice(), serde_json::to_vec(&legacy).unwrap());
         let restored = Engine::from_serialized_document_session(&bytes).unwrap();
         assert_eq!(restored.model.document(), engine.model.document());
         assert_eq!(restored.history, engine.history);
@@ -894,7 +1045,10 @@ mod tests {
                 .unwrap();
             for (bytes, session_payload) in [
                 (typed_engine.serialize_document_session().unwrap(), true),
-                (typed_engine.serialize_document_history().unwrap(), false),
+                (
+                    Arc::new(typed_engine.serialize_document_history().unwrap()),
+                    false,
+                ),
             ] {
                 let restored = if session_payload {
                     Engine::from_serialized_document_session(&bytes).unwrap()
@@ -947,7 +1101,9 @@ mod tests {
         );
 
         for schema_version in 1..=4 {
-            for (bytes, session_payload) in [(&session, true), (&history, false)] {
+            for (bytes, session_payload) in
+                [(session.as_slice(), true), (history.as_slice(), false)]
+            {
                 let mut legacy: serde_json::Value = serde_json::from_slice(bytes).unwrap();
                 legacy["schemaVersion"] = serde_json::json!(schema_version);
                 remove_serial_number_type_fields(&mut legacy);

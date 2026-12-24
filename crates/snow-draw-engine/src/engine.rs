@@ -127,6 +127,7 @@ pub struct Engine {
     pub(crate) config: EngineConfig,
     pub(crate) model: DocumentModel,
     pub(crate) history: HistoryStore,
+    pub(crate) session_cache: crate::session::SessionCache,
     pub(crate) editor: EditorSession,
     shared_creation_color: Option<snow_draw_engine_core::ColorRgba8>,
     pub(crate) session_config_seeded: bool,
@@ -191,6 +192,7 @@ impl Engine {
             config,
             model,
             history: HistoryStore::default(),
+            session_cache: Default::default(),
             shared_creation_color: None,
             session_config_seeded: false,
             scene_cache: DocumentSceneCache::default(),
@@ -229,6 +231,7 @@ impl Engine {
         retained_styles.update_spotlight(spotlight);
         replacement.model.apply_transaction(retained_styles)?;
         self.style_preview = None;
+        self.session_cache = Default::default();
         self.model = replacement.model;
         self.history = HistoryStore::default();
         self.speech_bubble_layout_origin = None;
@@ -252,6 +255,7 @@ impl Engine {
             config: self.config.clone(),
             model: self.model.clone(),
             history: self.history.clone(),
+            session_cache: Default::default(),
             editor: self.editor.clone(),
             shared_creation_color: self.shared_creation_color,
             session_config_seeded: self.session_config_seeded,

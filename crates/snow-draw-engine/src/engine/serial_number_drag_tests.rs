@@ -1344,7 +1344,7 @@ fn serial_number_creation_follows_imported_numbers_without_explicit_start() {
     legacy_cached["schemaVersion"] = serde_json::json!(8);
     legacy_cached["editor"]["serialNumberValues"] = serde_json::json!([1, 1, 1, 1, 1]);
     for (bytes, history_only) in [
-        (session, false),
+        (std::sync::Arc::unwrap_or_clone(session), false),
         (serde_json::to_vec(&legacy).unwrap(), false),
         (serde_json::to_vec(&legacy_cached).unwrap(), false),
         (history.clone(), true),
